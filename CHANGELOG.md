@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Developed and tested against Pi 1.8.0 (was 1.6.0). Its dependency tree no longer carries the minimatch 11.0.3 flagged by Dependabot (quadratic compile time for long wildcard patterns; development-only here). The supported range is unchanged: Pi 1.6 or later in 1.x.
+
 ## 0.5.0 — 2026-12-04
 
 ### Added
