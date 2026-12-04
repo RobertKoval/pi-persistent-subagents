@@ -110,11 +110,12 @@ describe('WorkerPool persistent actor lifecycle', () => {
     const { pool } = await makePool();
     const worker = await pool.spawnAgent({ task: 'first' });
     await pool.waitForAgents({ ids: [worker.id], until: 'all', timeoutMs: 2_000 });
-    const sent = await pool.sendInput(worker.id, 'second', 'follow_up');
+    // __SLOW__ keeps the run going for 350 ms: a 15 ms run can settle before sendInput takes its snapshot when the suite runs in parallel.
+    const sent = await pool.sendInput(worker.id, '__SLOW__', 'follow_up');
     assert.equal(sent.disposition, 'started');
     assert.equal(sent.snapshot.status, 'running');
     await pool.waitForAgents({ ids: [worker.id], until: 'all', timeoutMs: 2_000 });
-    assert.equal(pool.getAgent(worker.id)?.lastOutput, 'ECHO:second');
+    assert.equal(pool.getAgent(worker.id)?.lastOutput, 'ECHO:__SLOW__');
   });
 
   it('marks input busy before any await so a parallel wait cannot return the previous result', async () => {
