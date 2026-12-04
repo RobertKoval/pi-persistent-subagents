@@ -18,7 +18,7 @@ npm run test:e2e
 npm run test:lifecycle
 ```
 
-`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, and a context-budget compaction before new input. CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
+`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, a context-budget compaction before new input, and a run over its time budget that concludes in the same session. CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
 
 ## Live acceptance
 

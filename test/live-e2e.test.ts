@@ -136,4 +136,18 @@ describe('installed Pi runtime with a local mock model (no paid calls)', {skip: 
       assert.equal(entries.filter(e => e.type === 'compaction').length, 1);
     } finally { await pi.close(); }
   });
+
+  it('asks a run over its time budget for what it confirmed, in the same session, and returns that as concluded', async () => {
+    const pi = await startMockPi();
+    try {
+      const w = (await pi.probe('spawn_agent', { task: 'DELAY=8000 long investigation', time_budget_ms: 2_000 })).details;
+      const waited = text(await pi.probe('wait_agent', { ids: [w.id], timeout_ms: 30_000 }));
+      assert.equal(waited.agents[0].outcome, 'concluded', JSON.stringify(waited.agents[0]));
+      assert.match(waited.agents[0].output, /^ECHO:Your time budget for this task \(2 s\) is used up\./);
+      assert.equal((await pi.probe('list_agents')).details[0].pid, w.pid, 'the same process answers the conclude prompt');
+      const users = (await sessionEntries(w.sessionFile) as any[]).filter(e => e.type === 'message' && e.message.role === 'user');
+      assert.deepEqual(users.map(e => String(typeof e.message.content === 'string' ? e.message.content : e.message.content[0].text).slice(0, 16)),
+        ['DELAY=8000 long ', 'Your time budget'], 'the conclude prompt follows the task in one session');
+    } finally { await pi.close(); }
+  });
 });

@@ -20,6 +20,7 @@ Project settings override global settings, but only in a project Pi trusts (`ctx
 | `commandTimeoutMs` | `30000` | Deadline for a command acknowledgement, not task completion. |
 | `shutdownGraceMs` | `10000` | Grace after stdin EOF and SIGTERM before SIGKILL. Pi finishes shutdown work such as an OAuth token refresh first; killing it mid-refresh can revoke the shared sign-in. |
 | `compactionTimeoutMs` | `600000` | Deadline for one context-budget compaction. Large contexts take much longer than a command acknowledgement. |
+| `concludeTimeoutMs` | `120000` | How long a worker whose run used up its `time_budget_ms` may take to report what it confirmed; after that the run is aborted with an error. `1000`–`3600000`. |
 | `workerExtensions` | `[]` | Extra Pi extensions (`-e`) for every worker. **Global config only.** Absolute paths or `builtin:<name>`. |
 | `contextBudgetTokens` | none | Soft context budget for workers; see [Context budget](#context-budget). `32768`–`10000000`. |
 | `reuse` | none | Default reuse expectation: `one_shot`, `likely_soon` or `long_lived`; see [Reuse and cache retention](#reuse-and-cache-retention). |

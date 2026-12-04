@@ -50,8 +50,30 @@ export interface WorkerPoolOptions {
   observeWorker?: (record: WorkerRecord, sessionId?: string, api?: string) => { event(event: RpcEvent): void; close(): void };
 }
 
+/** Bounds of a run's time budget: from one second to one day. */
+export const MIN_TIME_BUDGET_MS = 1_000;
+export const MAX_TIME_BUDGET_MS = 86_400_000;
+
+/**
+ * What a worker is told when its run used up its time budget. It is sent into the same session after the run is
+ * aborted, so the worker still has everything it read and ran (Cairn's conclude phase).
+ */
+export function concludePrompt(budgetMs: number): string {
+  const span = budgetMs < 60_000 ? `${Math.round(budgetMs / 1_000)} s` : `${Math.round(budgetMs / 60_000)} min`;
+  return [
+    `Your time budget for this task (${span}) is used up. Stop now: make no more tool calls and start nothing new.`,
+    'Reply with what you established so far, and only that:',
+    '- each confirmed finding with its evidence (the command, execution or file it rests on);',
+    '- what you tried that did not work;',
+    '- what is still open, and the next step you would take.',
+    'Mark anything you did not confirm as unconfirmed. This reply is your result for the task.',
+  ].join('\n');
+}
+
 export interface SpawnAgentInput extends WorkerSelectionInput {
   task: string;
+  /** Wall-clock budget of the first run; when it runs out the worker is asked to report what it confirmed. */
+  timeBudgetMs?: number;
   name?: string;
   contextBudgetTokens?: number;
   reuse?: ReusePolicy;
@@ -92,6 +114,10 @@ interface ManagedWorker {
   client: PersistentPiRpcClient;
   commandChain: Promise<void>;
   idleTimer?: ReturnType<typeof setTimeout>;
+  /** Fires when the current run's time budget, or the conclude reply's own limit, runs out. */
+  budgetTimer?: ReturnType<typeof setTimeout>;
+  /** Set from the moment a run over its budget is asked to conclude until that run settles. */
+  concluding: boolean;
   error?: string;
   intentionallyClosing: boolean;
   metrics?: { event(event: RpcEvent): void; close(): void };
@@ -211,6 +237,7 @@ export class WorkerPool {
     this.assertCanStartAnother();
     const task = input.task.trim();
     if (!task) throw new Error('Agent task must be non-empty');
+    assertTimeBudget(input.timeBudgetMs);
 
     const role = input.role ? this.config.roles[input.role] : undefined;
     if (input.role && !role) {
@@ -260,6 +287,7 @@ export class WorkerPool {
       const disposition = await worker.client.prompt(task);
       // A handled task (an extension command) starts no run, so no settle will ever mark it idle.
       if (disposition === 'handled' && worker.record.status === 'running') this.markIdleWithoutResult(worker);
+      else if (input.timeBudgetMs !== undefined) this.startBudget(worker, input.timeBudgetMs);
       this.emitUpdate(worker);
       this.emitStateChange();
       return this.snapshot(worker);
@@ -277,12 +305,17 @@ export class WorkerPool {
     }
   }
 
-  async sendInput(id: string, message: string, mode: SendMode = 'auto'): Promise<SendInputResult> {
+  /**
+   * `timeBudgetMs` limits the run this input starts or joins: when it runs out, the run is aborted and the worker is
+   * asked to report what it confirmed. Without it, a run keeps the budget it already had, if any.
+   */
+  async sendInput(id: string, message: string, mode: SendMode = 'auto', options: { timeBudgetMs?: number } = {}): Promise<SendInputResult> {
     this.ensureInitialized();
     const worker = this.requireLive(id);
     const text = message.trim();
     if (!text) throw new Error('Agent input must be non-empty');
     if (!['auto', 'steer', 'follow_up', 'interrupt'].includes(mode)) throw new Error(`Unknown send mode ${mode}`);
+    assertTimeBudget(options.timeBudgetMs);
     this.clearIdleTimer(worker);
     // Mark busy before any await, so a parallel wait_agent cannot return the previous turn as this input's result.
     const wasIdle = worker.record.status === 'idle';
@@ -293,6 +326,9 @@ export class WorkerPool {
     try {
       await this.enqueue(worker, async () => {
         if (mode === 'interrupt') {
+          // The parent takes over: a conclude in progress, and the old run's budget, end with the aborted run.
+          this.clearBudgetTimer(worker);
+          worker.concluding = false;
           worker.interrupting = true;
           try { await worker.client.abort(); } finally { worker.interrupting = false; }
         }
@@ -309,6 +345,7 @@ export class WorkerPool {
     if (disposition === 'handled') {
       if (wasIdle && worker.record.status === 'running') this.markIdleWithoutResult(worker);
     } else {
+      if (options.timeBudgetMs !== undefined && !worker.concluding) this.startBudget(worker, options.timeBudgetMs);
       worker.record.taskPreview = preview(text);
       worker.record.lastUsedAt = Date.now();
     }
@@ -425,6 +462,8 @@ export class WorkerPool {
     }
 
     this.clearIdleTimer(worker);
+    this.clearBudgetTimer(worker);
+    worker.concluding = false;
     worker.intentionallyClosing = true;
     await worker.client.stop();
     worker.metrics?.close();
@@ -530,6 +569,7 @@ export class WorkerPool {
       record: { ...record, usage: { ...record.usage } },
       client,
       commandChain: Promise.resolve(),
+      concluding: false,
       intentionallyClosing: false,
       interrupting: false,
     };
@@ -537,6 +577,8 @@ export class WorkerPool {
 
     client.onEvent((event) => this.handleEvent(worker, event));
     client.onExit((error) => {
+      this.clearBudgetTimer(worker);
+      worker.concluding = false;
       worker.metrics?.close();
       if (worker.intentionallyClosing) return;
       worker.error = error.message;
@@ -606,7 +648,9 @@ export class WorkerPool {
 
     if (event.type === 'agent_settled') {
       if (worker.intentionallyClosing || worker.interrupting || worker.record.status !== 'running') return;
-      const outcome: WorkerOutcome = event.aborted === true ? 'aborted' : worker.error ? 'error' : 'completed';
+      const outcome: WorkerOutcome = event.aborted === true ? 'aborted' : worker.error ? 'error' : worker.concluding ? 'concluded' : 'completed';
+      this.clearBudgetTimer(worker);
+      worker.concluding = false;
       worker.record.outcome = outcome;
       worker.record.completionId = randomUUID();
       worker.record.status = 'idle';
@@ -681,6 +725,55 @@ export class WorkerPool {
     }, this.config.idleTtlMs);
   }
 
+  private startBudget(worker: ManagedWorker, budgetMs: number): void {
+    this.clearBudgetTimer(worker);
+    worker.budgetTimer = setTimeout(() => this.conclude(worker, budgetMs), budgetMs);
+  }
+
+  private clearBudgetTimer(worker: ManagedWorker): void {
+    if (!worker.budgetTimer) return;
+    clearTimeout(worker.budgetTimer);
+    worker.budgetTimer = undefined;
+  }
+
+  /**
+   * The run used up its budget: abort it and, in the same session, ask for what the worker confirmed. That reply
+   * settles as outcome `concluded`. A worker that does not reply within concludeTimeoutMs is aborted for good.
+   */
+  private conclude(worker: ManagedWorker, budgetMs: number): void {
+    worker.budgetTimer = undefined;
+    if (worker.record.status !== 'running' || worker.intentionallyClosing || worker.concluding) return;
+    worker.concluding = true;
+    void this.enqueue(worker, async () => {
+      // The run may have settled, or the parent interrupted it, while this waited for its turn.
+      if (!worker.concluding || worker.record.status !== 'running' || !worker.client.isAlive()) {
+        worker.concluding = false;
+        return;
+      }
+      worker.interrupting = true;
+      try { await worker.client.abort(); } finally { worker.interrupting = false; }
+      // A run that settled on its own just before the abort has a real result: keep it, ask for nothing.
+      if (!worker.concluding || worker.record.status !== 'running') {
+        worker.concluding = false;
+        return;
+      }
+      await worker.client.prompt(concludePrompt(budgetMs), 'steer');
+      worker.budgetTimer = setTimeout(() => this.giveUpConclude(worker), this.config.concludeTimeoutMs);
+    }).catch((error) => {
+      worker.concluding = false;
+      worker.error = `the run used up its time budget and could not be asked to conclude: ${error instanceof Error ? error.message : String(error)}`;
+      this.emitUpdate(worker);
+    });
+  }
+
+  private giveUpConclude(worker: ManagedWorker): void {
+    worker.budgetTimer = undefined;
+    if (!worker.concluding || worker.record.status !== 'running') return;
+    worker.concluding = false;
+    worker.error = `the run used up its time budget and did not conclude within ${this.config.concludeTimeoutMs} ms`;
+    void this.enqueue(worker, () => worker.client.abort()).catch(() => undefined);
+  }
+
   private clearIdleTimer(worker: ManagedWorker): void {
     if (!worker.idleTimer) return;
     clearTimeout(worker.idleTimer);
@@ -734,4 +827,11 @@ function numeric(value: unknown): number {
 
 function isTurnTerminal(status: WorkerStatus): boolean {
   return status === 'idle' || status === 'closed' || status === 'crashed';
+}
+
+function assertTimeBudget(budgetMs: number | undefined): void {
+  if (budgetMs === undefined) return;
+  if (!Number.isSafeInteger(budgetMs) || budgetMs < MIN_TIME_BUDGET_MS || budgetMs > MAX_TIME_BUDGET_MS) {
+    throw new Error(`time budget must be an integer between ${MIN_TIME_BUDGET_MS} and ${MAX_TIME_BUDGET_MS} ms`);
+  }
 }

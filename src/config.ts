@@ -39,6 +39,8 @@ export interface PersistentSubagentConfig extends WorkerPolicy {
   commandTimeoutMs: number;
   shutdownGraceMs: number;
   compactionTimeoutMs: number;
+  /** How long a worker whose run used up its time budget may take to report what it confirmed before it is aborted. */
+  concludeTimeoutMs: number;
   /** Extra Pi extensions (-e) for every worker. Global config only: they run host code. */
   workerExtensions: string[];
   notifyOnSettled: boolean;
@@ -60,6 +62,7 @@ export const DEFAULT_CONFIG: PersistentSubagentConfig = {
   // Pi finishes shutdown work such as an OAuth refresh before exiting; SIGKILL is only the last resort.
   shutdownGraceMs: 10_000,
   compactionTimeoutMs: 600_000,
+  concludeTimeoutMs: 120_000,
   workerExtensions: [],
   notifyOnSettled: true,
   notificationMaxChars: 4_000,
@@ -79,7 +82,7 @@ type ConfigSource = 'global' | 'project';
 
 const TOP_LEVEL_KEYS = new Set<keyof PersistentSubagentConfig>([
   'metricsWorkers', 'metricsMain', 'maxAgents', 'maxDepth', 'idleTtlMs', 'startupTimeoutMs', 'commandTimeoutMs', 'shutdownGraceMs',
-  'compactionTimeoutMs', 'workerExtensions', 'notifyOnSettled', 'notificationMaxChars', 'inheritParentProvider', 'inheritParentModel',
+  'compactionTimeoutMs', 'concludeTimeoutMs', 'workerExtensions', 'notifyOnSettled', 'notificationMaxChars', 'inheritParentProvider', 'inheritParentModel',
   'inheritParentThinking', 'contextBudgetTokens', 'reuse', 'cacheRetention', 'roles',
 ]);
 const ROLE_KEYS = new Set<keyof RoleConfig>([
@@ -157,6 +160,7 @@ function validatePartialConfig(raw: unknown, source: ConfigSource): PartialConfi
   if ('commandTimeoutMs' in raw) result.commandTimeoutMs = integerInRange(raw.commandTimeoutMs, 'commandTimeoutMs', 100, 3_600_000);
   if ('shutdownGraceMs' in raw) result.shutdownGraceMs = integerInRange(raw.shutdownGraceMs, 'shutdownGraceMs', 0, 60_000);
   if ('compactionTimeoutMs' in raw) result.compactionTimeoutMs = integerInRange(raw.compactionTimeoutMs, 'compactionTimeoutMs', 1_000, 3_600_000);
+  if ('concludeTimeoutMs' in raw) result.concludeTimeoutMs = integerInRange(raw.concludeTimeoutMs, 'concludeTimeoutMs', 1_000, 3_600_000);
   if ('workerExtensions' in raw) result.workerExtensions = extensionList(raw.workerExtensions, 'workerExtensions', source);
   Object.assign(result, workerPolicy(raw, ''));
   if ('notificationMaxChars' in raw) result.notificationMaxChars = integerInRange(raw.notificationMaxChars, 'notificationMaxChars', 256, 100_000);

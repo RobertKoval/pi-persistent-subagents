@@ -4,8 +4,8 @@ All IDs refer to workers owned by the current parent session. `/pworkers` provid
 
 | Tool | Required | Optional |
 | --- | --- | --- |
-| `spawn_agent` | `task` | `name`, `role`, `provider`, `model`, `thinking`, `cwd`, `reuse`, `cache_retention`, `context_budget_tokens` |
-| `send_input` | `id`, `message` | `mode`: `auto`, `steer`, `follow_up`, `interrupt` |
+| `spawn_agent` | `task` | `name`, `role`, `provider`, `model`, `thinking`, `cwd`, `reuse`, `cache_retention`, `context_budget_tokens`, `time_budget_ms` |
+| `send_input` | `id`, `message` | `mode`: `auto`, `steer`, `follow_up`, `interrupt`; `time_budget_ms` |
 | `wait_agent` | `ids` | `until`: `any` or `all`; `timeout_ms` (default 30000); `verbose` |
 | `list_agents` | — | `verbose` |
 | `close_agent` | `id` | — |
@@ -25,6 +25,10 @@ Each input is one Pi `prompt` command with `streamingBehavior`, so Pi decides at
 
 State-changing input is serialized per worker. Use `wait_agent` to wait for the result. `agent_settled` marks the end of the current run, not the end of the process.
 
+## Time budget
+
+`time_budget_ms` (1 s to 1 day) limits the wall-clock time of the run that `spawn_agent` or `send_input` starts or joins. When it runs out, the run is aborted and the worker is asked, in the same session, to stop calling tools and report only what it confirmed: findings with their evidence, what did not work, what is open. That reply is the run's result, with outcome `concluded`. The worker keeps everything it read, so the work is not lost as it would be with `interrupt` or `close_agent`. If the reply takes longer than `concludeTimeoutMs` (default 2 min), the run is aborted with outcome `aborted` and an error saying so. An `interrupt` from the parent cancels a conclude in progress. `send_input` without `time_budget_ms` leaves a running worker's budget as it is; with it, the budget restarts. The pattern is Cairn's two-phase explore/conclude.
+
 ## Results and lifecycle
 
 Model-visible tool results use [TOON](https://github.com/toon-format/toon). Pi RPC itself remains JSONL, and structured tool `details` remain unchanged for integrations.
@@ -35,7 +39,7 @@ Model-visible tool results use [TOON](https://github.com/toon-format/toon). Pi R
 - `wait_agent` returns timeout state and each selected worker's ID, state, `outcome`, result_id, error and full latest output.
 - `verbose: true` on list/wait adds the full metadata, session path, usage, reuse/cache policy and latest output; on `list_agents` it also adds live `context` usage against the budget.
 
-`idle` means the run has settled. `outcome` says how: `completed`, `error` (the final assistant message failed after Pi's retries; `error` holds the provider message, such as a 429) or `aborted` (an abort the parent did not request through `interrupt`). An attempt that failed and was then retried successfully reports `completed`. Check the output before treating `completed` as correct. Multiline output and special characters are encoded by the TOON library without truncation.
+`idle` means the run has settled. `outcome` says how: `completed`, `concluded` (the run used up its [time budget](#time-budget) and the result is the worker's report of what it confirmed), `error` (the final assistant message failed after Pi's retries; `error` holds the provider message, such as a 429) or `aborted` (an abort the parent did not request through `interrupt`). An attempt that failed and was then retried successfully reports `completed`. Check the output before treating `completed` as correct. Multiline output and special characters are encoded by the TOON library without truncation.
 
 `wait_agent` returns when the requested workers are idle, closed or crashed. Its timeout does not kill them. A crashed worker needs `resume_agent` before more input; a saved session must exist.
 

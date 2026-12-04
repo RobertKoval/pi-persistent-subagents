@@ -5,8 +5,11 @@ import { CACHE_RETENTIONS, REUSE_POLICIES, type CacheRetention, type ReusePolicy
 
 export type WorkerStatus = 'starting' | 'running' | 'idle' | 'closed' | 'crashed';
 export type CacheContinuity = 'warm_process' | 'cold_process';
-/** How the latest settled run ended: a normal finish, a provider error after Pi's retries, or an abort. */
-export const WORKER_OUTCOMES = ['completed', 'error', 'aborted'] as const;
+/**
+ * How the latest settled run ended: a normal finish, a provider error after Pi's retries, an abort, or a run that
+ * used up its time budget and then reported what it had confirmed (`concluded`).
+ */
+export const WORKER_OUTCOMES = ['completed', 'error', 'aborted', 'concluded'] as const;
 export type WorkerOutcome = (typeof WORKER_OUTCOMES)[number];
 
 export interface WorkerUsage {

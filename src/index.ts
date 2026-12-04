@@ -13,6 +13,8 @@ import { Type } from 'typebox';
 import { CACHE_RETENTIONS, MAX_CONTEXT_BUDGET_TOKENS, MIN_CONTEXT_BUDGET_TOKENS, REUSE_POLICIES, loadConfig, type PersistentSubagentConfig } from './config.ts';
 import { buildPiRpcArgs, resolvePiInvocation } from './pi-invocation.ts';
 import {
+  MAX_TIME_BUDGET_MS,
+  MIN_TIME_BUDGET_MS,
   WORKER_ENV,
   WorkerPool,
   parentScope,
@@ -45,6 +47,11 @@ const REUSE_SCHEMA = Type.Union(REUSE_POLICIES.map(p => Type.Literal(p)), {
 });
 const CACHE_RETENTION_SCHEMA = Type.Union(CACHE_RETENTIONS.map(p => Type.Literal(p)), {
   description: 'long requests extended provider prompt caching (Pi PI_CACHE_RETENTION) where the provider supports it.',
+});
+const TIME_BUDGET_SCHEMA = Type.Integer({
+  minimum: MIN_TIME_BUDGET_MS,
+  maximum: MAX_TIME_BUDGET_MS,
+  description: 'Wall-clock budget of the run, in ms. When it runs out, the run is aborted and the worker is asked, in the same session, to report only what it confirmed; that reply is the result, with outcome "concluded".',
 });
 const STATUS_KEY = 'persistent-subagents';
 
@@ -210,6 +217,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       'Use list_agents before spawn_agent when you may already have a suitable worker; list_agents also shows the configured spawn_agent roles.',
       'Use wait_agent when you need worker results before deciding the next action.',
       'Pass reuse="one_shot" to spawn_agent for a worker you will not call again after its first result.',
+      'Pass time_budget_ms when a task must not run open-ended: the worker then reports what it confirmed instead of losing it.',
     ],
     executionMode: 'parallel',
     parameters: Type.Object({
@@ -227,6 +235,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
         maximum: MAX_CONTEXT_BUDGET_TOKENS,
         description: 'Soft context budget: before new input reaches an idle worker above it, the worker is compacted.',
       })),
+      time_budget_ms: Type.Optional(TIME_BUDGET_SCHEMA),
     }),
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const bundle = await ensurePool(ctx);
@@ -241,6 +250,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
         reuse: params.reuse,
         cacheRetention: params.cache_retention,
         contextBudgetTokens: params.context_budget_tokens,
+        timeBudgetMs: params.time_budget_ms,
       });
       return toolResult(acknowledgement(snapshot, 'spawn'), snapshot);
     },
@@ -258,10 +268,11 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       id: Type.String({ minLength: 1, description: 'Worker ID from spawn_agent/list_agents.' }),
       message: Type.String({ minLength: 1, description: 'Instruction to deliver.' }),
       mode: Type.Optional(SEND_MODE_SCHEMA),
+      time_budget_ms: Type.Optional(TIME_BUDGET_SCHEMA),
     }),
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const bundle = await ensurePool(ctx);
-      const sent = await bundle.pool.sendInput(params.id, params.message, (params.mode ?? 'auto') as SendMode);
+      const sent = await bundle.pool.sendInput(params.id, params.message, (params.mode ?? 'auto') as SendMode, { timeBudgetMs: params.time_budget_ms });
       return toolResult(encode({
         ...ackFields(sent.snapshot, 'input'),
         disposition: sent.disposition,
