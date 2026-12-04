@@ -26,6 +26,7 @@ async function harness(depth = 0, settings: Record<string, unknown> = {}) {
   const commands = new Map<string, any>();
   const events = new Map<string, any>();
   const notifications: any[] = [];
+  const published: Array<{ channel: string; data: any }> = [];
   const uiMessages: string[] = [];
   let entries: any[] = [];
   let active: string[] | undefined;
@@ -35,7 +36,8 @@ async function harness(depth = 0, settings: Record<string, unknown> = {}) {
     sessionManager: { getSessionId: () => 'parent', getEntries: () => entries }, ui: { notify(message: string) { uiMessages.push(message); }, setStatus(key: string, text: string | undefined) { statuses.set(key, text); } } };
   extension({ registerTool: (t: any) => tools.set(t.name, t), registerCommand(name:string, command:any) { commands.set(name,command); },
     on: (name: string, fn: any) => events.set(name, fn), sendMessage(message: any, options: any) { notifications.push({message,options}); },
-    getActiveTools: () => active ?? [...tools.keys()], setActiveTools(names: string[]) { active = names; }, getSettings: () => ({}) } as any);
+    getActiveTools: () => active ?? [...tools.keys()], setActiveTools(names: string[]) { active = names; }, getSettings: () => ({}),
+    events: { emit: (channel: string, data: unknown) => published.push({ channel, data }), on: () => () => undefined } } as any);
   cleanups.push(async () => {
     await events.get('session_shutdown')?.({}, ctx);
     if (oldDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = oldDir;
@@ -44,7 +46,7 @@ async function harness(depth = 0, settings: Record<string, unknown> = {}) {
     await rm(root, { recursive: true, force: true });
   });
   const call = (name: string, params: any, onUpdate?: (value: any) => void) => tools.get(name).execute('test', params, undefined, onUpdate, ctx);
-  return { root, statuses, setEntries:(value:any[])=>{entries=value;}, setProvider:(provider:string)=>{ctx.model.provider=provider;}, uiMessages, workers:()=>commands.get('pworkers').handler('',ctx), command:(args:string)=>commands.get('pmetrics').handler(args,ctx), event: (event:any) => events.get(event.type)?.(event,ctx), setIdle(value: boolean) { idle=value; }, notifications, call, start: () => events.get('session_start')({},ctx), active: () => active ?? [...tools.keys()], shutdown: () => events.get('session_shutdown')({},ctx), select(account: string) { entries = [{ type: 'custom', customType: 'pi-accounts-selection', data: { version: 1, sessionId: 'parent', providers: { 'openai-codex': account } } }]; } };
+  return { root, published, statuses, setEntries:(value:any[])=>{entries=value;}, setProvider:(provider:string)=>{ctx.model.provider=provider;}, uiMessages, workers:()=>commands.get('pworkers').handler('',ctx), command:(args:string)=>commands.get('pmetrics').handler(args,ctx), event: (event:any) => events.get(event.type)?.(event,ctx), setIdle(value: boolean) { idle=value; }, notifications, call, start: () => events.get('session_start')({},ctx), active: () => active ?? [...tools.keys()], shutdown: () => events.get('session_shutdown')({},ctx), select(account: string) { entries = [{ type: 'custom', customType: 'pi-accounts-selection', data: { version: 1, sessionId: 'parent', providers: { 'openai-codex': account } } }]; } };
 }
 
 it('lists the same session path exposed by spawn after settling', async () => {
@@ -55,6 +57,19 @@ it('lists the same session path exposed by spawn after settling', async () => {
   assert.equal(listed.session_file, spawned.sessionFile);
   assert.equal(listed.pid, spawned.pid);
   assert.equal(listed.status, 'idle');
+});
+
+it('publishes every worker status on the shared event bus: working while it runs, idle when its turn ends, closed when closed', async () => {
+  const h = await harness();
+  const states = () => h.published.filter(p => p.channel === 'persistent-subagents:state').map(p => p.data);
+  const statusOf = (id: string) => states().at(-1)!.agents.find((a: any) => a.id === id)?.status;
+  const w = (await h.call('spawn_agent', { task: 'hello' })).details;
+  assert.ok(states().some(s => s.agents.some((a: any) => a.id === w.id && (a.status === 'starting' || a.status === 'running'))), 'a listener must see the worker working before it settles');
+  await h.call('wait_agent', { ids: [w.id], timeout_ms: 2000 });
+  assert.equal(statusOf(w.id), 'idle');
+  assert.equal(states().at(-1)!.parentSessionId, 'parent');
+  await h.call('close_agent', { id: w.id });
+  assert.equal(statusOf(w.id), 'closed');
 });
 
 it('seeds each new worker with its parent session account selection without copying credentials', async () => {

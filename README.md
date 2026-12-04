@@ -98,6 +98,10 @@ Run `/pmetrics` for a local dashboard with per-project/day usage, observed strea
 
 The shared SQLite database contains metrics only, without prompts, responses or tool arguments. [Measurement methods and limitations →](docs/metrics.md)
 
+## For other extensions
+
+After every worker status change, and once at start, the extension emits `persistent-subagents:state` on `pi.events` with a full snapshot: `{ parentSessionId, agents: [{ id, name, status, model }] }`. `starting` and `running` workers are working; `idle` ones are alive between turns. The type is in [src/state-event.ts](src/state-event.ts).
+
 ## Practical boundaries
 
 Workers have the same OS permissions as Pi and share a working directory unless you override `cwd`. There is no automatic sandbox or Git worktree isolation. Coordinate edits to shared files.

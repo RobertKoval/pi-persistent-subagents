@@ -3,6 +3,7 @@ import { startMetricsPanel, type MetricsPanel } from './metrics-web.ts';
 import { saveMetricsSetting } from './metrics-settings.ts';
 import { MetricsAdapter, inheritedMetricsIdentity } from './metrics-adapter.ts';
 import { CompletionInbox } from './completion-inbox.ts';
+import { STATE_EVENT, stateEvent } from './state-event.ts';
 import { seedAccountSelection } from './account-selection.ts';
 import { encode } from '@toon-format/toon';
 import { homedir } from 'node:os';
@@ -135,6 +136,9 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       }, { triggerTurn: true }),
     });
     pool.onSettled(snapshot => inbox.publish(snapshot));
+    const publishState = () => pi.events.emit(STATE_EVENT, stateEvent(sessionId, pool.listAgents()));
+    pool.onStateChange(publishState);
+    publishState();
     const costs = new WorkerCostLedger(storageRoot(agentDir), parentScope);
     const bundle: PoolBundle = { sessionId, pool, config: loaded.config, depth, inbox, metrics, costs };
     if (depth === 0 && ctx.hasUI) pool.onUpdate(() => scheduleCostStatus(bundle, ctx));

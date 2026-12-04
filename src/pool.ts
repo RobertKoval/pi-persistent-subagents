@@ -169,6 +169,12 @@ export class WorkerPool {
     return () => this.settledListeners.delete(listener);
   }
 
+  /** Called after every status change of any worker; the listener reads the pool itself (listAgents). */
+  onStateChange(listener: () => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
   getLastActivityAt(id: string): number | undefined {
     return this.active.get(id)?.lastActivityAt;
   }

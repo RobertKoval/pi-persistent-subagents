@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — 2026-12-04
+
+### Added
+
+- Worker state on Pi's shared extension event bus: after every status change, and once when the pool starts, the extension emits `persistent-subagents:state` on `pi.events` with `{ parentSessionId, agents: [{ id, name, status, model }] }`, a full snapshot. Another extension can keep a floor on parallel work or show who is busy without parsing tool output.
+
 ## 0.4.1 — 2026-11-21
 
 ### Fixed
