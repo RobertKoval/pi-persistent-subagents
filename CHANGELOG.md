@@ -6,7 +6,12 @@
 
 - Talking to a worker directly. In the TUI, `/pworkers` opens a picker (or `/pworkers <id|name>` opens one worker) with the worker's conversation: its task, answers, tool calls with their command or path, the first lines of tool output, and what it is streaming or running now. A line typed there goes to that worker as `send_input` `auto`: a running worker reads it at its next step, an idle one starts a new run. The line reaches the worker marked as the user's, so it can tell it from its parent's input; the parent agent sees the outcome in `wait_agent` as for any other run. A worker without a process is shown read-only. Outside the TUI `/pworkers` still prints the list.
 - `WorkerPool.onEvent`: every RPC event of every live worker, for views that follow a worker.
+- A message you send while the agent is in `wait_agent` (Enter, i.e. Pi's steering) ends the wait at once instead of after the workers finish or the timeout. The result carries `interrupted: user_message` and the workers' current state; the workers keep running, and Pi hands your message to the agent before its next model call, so Escape is no longer needed to get through. A follow-up message (Alt+Enter) still waits.
 - `time_budget_ms` on `spawn_agent` and `send_input`. When a run uses up its budget it is aborted, and the worker is asked in the same session to report only what it confirmed; that reply is the result, with the new outcome `concluded`, instead of the work being lost. `concludeTimeoutMs` (default 120000) bounds that reply; past it the run is aborted with an error. Taken from Cairn's two-phase explore/conclude.
+
+### Fixed
+
+- `WorkerPool.waitForAgents` ignored an abort signal that was already aborted when the wait started and waited for the workers or the timeout.
 
 ### Changed
 

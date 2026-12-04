@@ -416,7 +416,7 @@ export class WorkerPool {
       return until === 'all' ? terminal.every(Boolean) : terminal.some(Boolean);
     };
 
-    if (!isDone()) {
+    if (!isDone() && !options.signal?.aborted) {
       await new Promise<void>((resolve) => {
         let finished = false;
         let timer: ReturnType<typeof setTimeout> | undefined;

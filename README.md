@@ -59,7 +59,7 @@ pi -e .
 | --- | --- |
 | `spawn_agent` | Start a persistent worker with a task, optional role/model, reuse hint and context budget. |
 | `send_input` | Continue an idle worker, steer a running one, queue work, or interrupt. |
-| `wait_agent` | Wait for any/all selected workers. A timeout leaves them alive. |
+| `wait_agent` | Wait for any/all selected workers. A timeout leaves them alive. A message from the user (Enter, steering) ends the wait early with `interrupted: user_message`; the workers keep running. |
 | `list_agents` | Inspect worker states and configured roles; fetch results, diagnostics and context usage when needed. |
 | `close_agent` | Stop the process and retain its conversation. |
 | `resume_agent` | Start a new process on the saved conversation. |

@@ -370,3 +370,46 @@ for (const [depth, reuse, stops] of [[1, 'one_shot', true], [1, 'long_lived', fa
     assert.deepEqual(decision, stops ? { action: 'stop' } : undefined);
   });
 }
+
+
+it('a steering message from the user ends a running wait without stopping the worker', async () => {
+  const h = await harness();
+  const w = (await h.call('spawn_agent', {task:'__SLOW__'})).details;
+  const waiting = h.call('wait_agent', {ids:[w.id], timeout_ms:3000});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await h.event({type:'input', text:'stop and look at this', source:'interactive', streamingBehavior:'steer'});
+  const result = await waiting;
+  const body = decode(result.content[0].text) as any;
+  assert.equal(body.interrupted, 'user_message');
+  assert.equal(body.timed_out, false);
+  assert.equal(body.agents[0].status, 'running');
+  await h.event({type:'turn_start'});
+  const settled = decode((await h.call('wait_agent', {ids:[w.id], timeout_ms:3000})).content[0].text) as any;
+  assert.equal(settled.interrupted, undefined);
+  assert.equal(settled.agents[0].status, 'idle');
+  assert.match(settled.agents[0].output, /ECHO:__SLOW__/);
+});
+
+it('a steering message queued before the wait ends it at once, until Pi starts the next turn', async () => {
+  const h = await harness();
+  const w = (await h.call('spawn_agent', {task:'__SLOW__'})).details;
+  await h.event({type:'input', text:'typed while the model was writing', source:'interactive', streamingBehavior:'steer'});
+  const early = decode((await h.call('wait_agent', {ids:[w.id], timeout_ms:3000})).content[0].text) as any;
+  assert.equal(early.interrupted, 'user_message');
+  assert.equal(early.agents[0].status, 'running');
+  await h.event({type:'turn_start'});
+  const settled = decode((await h.call('wait_agent', {ids:[w.id], timeout_ms:3000})).content[0].text) as any;
+  assert.equal(settled.interrupted, undefined);
+  assert.equal(settled.agents[0].status, 'idle');
+});
+
+it('a follow-up message does not end a wait', async () => {
+  const h = await harness();
+  const w = (await h.call('spawn_agent', {task:'__SLOW__'})).details;
+  const waiting = h.call('wait_agent', {ids:[w.id], timeout_ms:3000});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await h.event({type:'input', text:'after you are done', source:'interactive', streamingBehavior:'followUp'});
+  const body = decode((await waiting).content[0].text) as any;
+  assert.equal(body.interrupted, undefined);
+  assert.equal(body.agents[0].status, 'idle');
+});

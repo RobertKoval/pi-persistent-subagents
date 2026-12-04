@@ -67,6 +67,17 @@ interface PoolBundle {
 }
 
 export default function persistentSubagentsExtension(pi: ExtensionAPI) {
+  // A steering message waits in Pi's queue until every tool of the current turn returns, so a blocked
+  // wait_agent would hold it back for up to its timeout. Waits end as soon as one is queued; Pi then
+  // delivers it before the next model call. The flag also covers a message queued before the wait began.
+  let steeringQueued = false;
+  const waitInterrupts = new Set<AbortController>();
+  pi.on('input', (event) => {
+    if (event.streamingBehavior !== 'steer') return { action: 'continue' };
+    steeringQueued = true;
+    for (const interrupt of waitInterrupts) interrupt.abort();
+    return { action: 'continue' };
+  });
   // Worker side: the parent knows this worker will not be called again, so a cache refresh cannot pay off.
   if (parseDepth(process.env[WORKER_ENV.depth]) > 0 && process.env[WORKER_ENV.reuse] === 'one_shot') {
     pi.on('cache_warming_decision', () => ({ action: 'stop' }));
@@ -215,7 +226,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
     promptGuidelines: [
       'Reuse existing persistent workers with send_input for related follow-up work; do not respawn merely to issue a new task.',
       'Use list_agents before spawn_agent when you may already have a suitable worker; list_agents also shows the configured spawn_agent roles.',
-      'Use wait_agent when you need worker results before deciding the next action.',
+      'Use wait_agent when you need worker results before deciding the next action. A wait that returns interrupted="user_message" ended because the user wrote to you: answer them first; the workers keep running.',
       'Pass reuse="one_shot" to spawn_agent for a worker you will not call again after its first result.',
       'Pass time_budget_ms when a task must not run open-ended: the worker then reports what it confirmed instead of losing it.',
     ],
@@ -284,7 +295,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'wait_agent',
     label: 'Wait for persistent agents',
-    description: 'Wait until any or all selected workers settle, close, or crash. A timeout reports state and never kills workers.',
+    description: 'Wait until any or all selected workers settle, close, or crash. A timeout reports state and never kills workers. A message from the user ends the wait early with interrupted="user_message"; workers keep running.',
     promptSnippet: 'Wait for one or more persistent workers to finish their current turn.',
     executionMode: 'parallel',
     parameters: Type.Object({
@@ -308,17 +319,23 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       // Pi renders partial updates; only the returned result enters model context.
       update();
       const timer = onUpdate ? setInterval(update, 1000) : undefined;
+      const interrupt = new AbortController();
+      if (steeringQueued) interrupt.abort();
+      waitInterrupts.add(interrupt);
       let result;
       try {
         result = await bundle.pool.waitForAgents({
           ids: params.ids,
           until: params.until ?? 'any',
           timeoutMs: params.timeout_ms ?? 30_000,
-          signal,
+          signal: signal ? AbortSignal.any([signal, interrupt.signal]) : interrupt.signal,
         });
       } finally {
         clearInterval(timer);
+        waitInterrupts.delete(interrupt);
       }
+      const interrupted = result.timedOut && interrupt.signal.aborted;
+      if (interrupted) result = { ...result, timedOut: false };
       const snapshots = Object.values(result.statuses);
       const consumed = bundle.inbox.consume(snapshots, true);
       const additional = consumed.filter(s => {
@@ -327,9 +344,10 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       });
       return toolResult(encode({
         timed_out: result.timedOut,
+        ...(interrupted ? {interrupted: 'user_message'} : {}),
         agents: params.verbose ? simplifySnapshots(snapshots) : snapshots.map(resultSummary),
         ...(additional.length ? {additional_results: additional.map(resultSummary)} : {}),
-      }), {...result, ...(additional.length ? {additionalResults: additional} : {})});
+      }), {...result, ...(interrupted ? {interrupted: 'user_message' as const} : {}), ...(additional.length ? {additionalResults: additional} : {})});
     },
   });
 
@@ -451,6 +469,8 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
 
   const COST_EVENTS = new Set(['message_end', 'session_compact', 'agent_settled']);
   const track = async (data: {type:string}, ctx: ExtensionContext) => {
+    // Pi drains queued steering before the next turn starts, and an aborted run returns it to the editor.
+    if (data.type === 'turn_start' || data.type === 'agent_end') steeringQueued = false;
     const bundle = await ensurePool(ctx);
     bundle.metrics.mainEvent(data,{provider:ctx.model?.provider,model:ctx.model?.id,api:ctx.model?.api});
     if (COST_EVENTS.has(data.type)) scheduleCostStatus(bundle, ctx);
