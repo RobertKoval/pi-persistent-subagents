@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Talking to a worker directly. In the TUI, `/pworkers` opens a picker (or `/pworkers <id|name>` opens one worker) with the worker's conversation: its task, answers, tool calls with their command or path, the first lines of tool output, and what it is streaming or running now. A line typed there goes to that worker as `send_input` `auto`: a running worker reads it at its next step, an idle one starts a new run. The line reaches the worker marked as the user's, so it can tell it from its parent's input; the parent agent sees the outcome in `wait_agent` as for any other run. A worker without a process is shown read-only. Outside the TUI `/pworkers` still prints the list.
+- `WorkerPool.onEvent`: every RPC event of every live worker, for views that follow a worker.
+
 ### Changed
 
 - Developed and tested against Pi 1.8.0 (was 1.6.0). Its dependency tree no longer carries the minimatch 11.0.3 flagged by Dependabot (quadratic compile time for long wildcard patterns; development-only here). The supported range is unchanged: Pi 1.6 or later in 1.x.

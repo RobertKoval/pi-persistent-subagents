@@ -21,6 +21,7 @@ import {
   type WorkerSnapshot,
 } from './pool.ts';
 import { WorkerCostLedger, costStatus, sessionCost } from './session-cost.ts';
+import { USER_INPUT_PREFIX, WorkerChatView, type ChatTarget } from './worker-chat.ts';
 
 const TOOL_NAMES = ['spawn_agent', 'send_input', 'wait_agent', 'list_agents', 'close_agent', 'resume_agent'] as const;
 const SEND_MODES = ['auto', 'steer', 'follow_up', 'interrupt'] as const;
@@ -400,11 +401,31 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand('pworkers', {
-    description: 'Show persistent worker processes and resumable sessions',
-    handler: async (_args, ctx) => {
+    description: 'List persistent workers; in the TUI, open one to follow its conversation and write to it (/pworkers <id|name>)',
+    handler: async (args, ctx) => {
       const bundle = await ensurePool(ctx);
       const agents = bundle.pool.listAgents();
-      ctx.ui.notify(agents.length ? humanAgentList(agents) : 'No persistent workers for this Pi session.', 'info');
+      if (!agents.length) {
+        ctx.ui.notify('No persistent workers for this Pi session.', 'info');
+        return;
+      }
+      if (ctx.mode !== 'tui') {
+        ctx.ui.notify(humanAgentList(agents), 'info');
+        return;
+      }
+      const wanted = args.trim();
+      let id = wanted ? agents.find((a) => a.id === wanted || a.name === wanted)?.id : undefined;
+      if (wanted && !id) {
+        ctx.ui.notify(`No worker ${wanted}.\n${humanAgentList(agents)}`, 'warning');
+        return;
+      }
+      if (!id) {
+        const labels = agents.map((a) => `${agentLabel(a)} — ${a.status}${a.taskPreview ? ` — ${a.taskPreview}` : ''}`);
+        const choice = await ctx.ui.select('Open a worker', labels);
+        if (choice === undefined) return;
+        id = agents[labels.indexOf(choice)]!.id;
+      }
+      await openWorkerChat(bundle.pool, id, ctx);
     },
   });
 
@@ -513,6 +534,42 @@ function simplifySnapshots(snapshots: WorkerSnapshot[]) {
     last_output: snapshot.lastOutput,
     error: snapshot.error,
   }));
+}
+
+function agentLabel(a: WorkerSnapshot): string {
+  return [a.id, a.name, a.role].filter(Boolean).join(' · ');
+}
+
+/** The view of one worker: its conversation from the session file, live events, and a line for writing to it. */
+export function workerChatTarget(pool: WorkerPool, id: string): ChatTarget {
+  const first = pool.getAgent(id);
+  if (!first) throw new Error(`Agent ${id} not found`);
+  return {
+    id,
+    label: agentLabel(first),
+    sessionFile: first.sessionFile,
+    status: () => {
+      const a = pool.getAgent(id);
+      if (!a) return 'gone';
+      const model = [a.provider, a.model].filter(Boolean).join('/');
+      return [a.status, a.pid ? `pid=${a.pid}` : 'no process', model].filter(Boolean).join(' · ');
+    },
+    canSend: () => {
+      const a = pool.getAgent(id);
+      return a?.alive === true && a.status !== 'crashed' && a.status !== 'closed';
+    },
+    send: async (text) => {
+      const result = await pool.sendInput(id, `${USER_INPUT_PREFIX}${text}`, 'auto');
+      return result.disposition === 'queued' ? 'sent: the worker reads it at its next step' : `sent (${result.disposition})`;
+    },
+    onEvent: (listener) => pool.onEvent((workerId, event) => { if (workerId === id) listener(event); }),
+    onUpdate: (listener) => pool.onUpdate((snapshot) => { if (snapshot.id === id) listener(); }),
+  };
+}
+
+async function openWorkerChat(pool: WorkerPool, id: string, ctx: ExtensionContext): Promise<void> {
+  const target = workerChatTarget(pool, id);
+  await ctx.ui.custom<void>((tui, theme, _keybindings, done) => new WorkerChatView(target, tui, theme, () => done()));
 }
 
 function humanAgentList(agents: WorkerSnapshot[]): string {

@@ -1,6 +1,6 @@
 # Tool reference
 
-All IDs refer to workers owned by the current parent session. `/pworkers` provides a human-readable view of the same pool.
+All IDs refer to workers owned by the current parent session. `/pworkers` provides a human-readable view of the same pool; in the TUI it opens one worker's conversation, and what the user types there reaches the worker through `send_input` `auto`, prefixed with a line saying the user wrote it, not the parent.
 
 | Tool | Required | Optional |
 | --- | --- | --- |

@@ -113,6 +113,7 @@ export class WorkerPool {
   private readonly updateListeners = new Set<WorkerListener>();
   private readonly settledListeners = new Set<WorkerListener>();
   private readonly stateListeners = new Set<() => void>();
+  private readonly eventListeners = new Set<(id: string, event: RpcEvent) => void>();
   private registry!: WorkerRegistry;
   private sessionDir!: string;
   private initialized = false;
@@ -173,6 +174,12 @@ export class WorkerPool {
   onStateChange(listener: () => void): () => void {
     this.stateListeners.add(listener);
     return () => this.stateListeners.delete(listener);
+  }
+
+  /** Every RPC event of every live worker, as Pi sent it: for views that follow a worker's conversation. */
+  onEvent(listener: (id: string, event: RpcEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
   }
 
   getLastActivityAt(id: string): number | undefined {
@@ -560,6 +567,7 @@ export class WorkerPool {
   private handleEvent(worker: ManagedWorker, event: RpcEvent): void {
     worker.lastActivityAt = Date.now();
     worker.metrics?.event(event);
+    for (const listener of [...this.eventListeners]) listener(worker.record.id, event);
     if (event.type === 'agent_start') {
       worker.record.completionId = undefined;
       worker.record.outcome = undefined;

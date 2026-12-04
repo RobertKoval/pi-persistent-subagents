@@ -28,6 +28,7 @@ stateDiagram-v2
 - `account-selection.ts` handles credential-free pi-accounts selection metadata.
 - `config.ts`, `selection.ts` and `pi-invocation.ts` handle configuration and launch selection.
 - `session-cost.ts` sums Pi's own session ledgers for the footer total.
+- `worker-chat.ts` is the `/pworkers` conversation view: it tails the worker's session JSONL from the last byte read (Pi only appends), overlays streamed text and running tools from `WorkerPool.onEvent`, and sends typed lines through `sendInput`.
 
 ## Persistence and cleanup
 

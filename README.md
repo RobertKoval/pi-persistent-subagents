@@ -42,7 +42,7 @@ Start Pi, then ask:
 
 > Create a persistent worker to review this module. When it finishes, ask the same worker to check the tests. Keep it available for follow-up questions.
 
-Use `/pworkers` to see your workers. The model receives the six tools below automatically.
+Use `/pworkers` to see your workers. In the TUI it opens a worker's conversation live, and a line you type there goes to that worker (Enter sends, Esc closes, PgUp/PgDn scroll); `/pworkers <id|name>` opens one directly. The model receives the six tools below automatically.
 
 To try a local checkout without installing globally:
 
