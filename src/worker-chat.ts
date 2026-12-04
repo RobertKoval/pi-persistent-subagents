@@ -1,5 +1,5 @@
 import { open } from 'node:fs/promises';
-import { CURSOR_MARKER, Input, matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable, type TUI } from '@earendil-works/pi-tui';
+import { CURSOR_MARKER, Input, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable, type TUI } from '@earendil-works/pi-tui';
 import type { RpcEvent } from './rpc-client.ts';
 
 /** Prefix of a line the user writes in the worker view, so the worker can tell it from its parent's input. */
@@ -29,17 +29,29 @@ export function emptyLive(): LiveState {
 const RESULT_LINES = 3;
 const SUMMARY_COLUMNS = 160;
 
-function textOf(content: unknown): string {
-  if (typeof content === 'string') return content;
-  if (!Array.isArray(content)) return '';
-  return content
-    .map((part: any) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : part?.type === 'image' ? '[image]' : ''))
-    .filter(Boolean)
+/**
+ * Text from a worker's session as plain characters. Tool output comes from whatever the worker touched (in a
+ * security lab, the target), so escape sequences in it must not reach the terminal: OSC 52 writes the clipboard,
+ * others move the cursor or retitle the window. Line breaks are kept; tabs become spaces.
+ */
+export function safeText(text: string): string {
+  return stripTerminalSequences(text)
+    .split('\n')
+    .map((line) => replaceControlCharacters(line.replace(/\t/g, '  ')))
     .join('\n');
 }
 
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return safeText(content);
+  if (!Array.isArray(content)) return '';
+  return safeText(content
+    .map((part: any) => (part?.type === 'text' && typeof part.text === 'string' ? part.text : part?.type === 'image' ? '[image]' : ''))
+    .filter(Boolean)
+    .join('\n'));
+}
+
 function oneLine(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = safeText(text).replace(/\s+/g, ' ').trim();
   return flat.length > SUMMARY_COLUMNS ? `${flat.slice(0, SUMMARY_COLUMNS - 1)}…` : flat;
 }
 
@@ -75,16 +87,16 @@ export function itemsFromEntry(entry: any): ChatItem[] {
   if (message?.role === 'assistant' && Array.isArray(message.content)) {
     const items: ChatItem[] = [];
     for (const part of message.content) {
-      if (part?.type === 'text' && part.text) items.push({ kind: 'text', text: part.text });
-      else if (part?.type === 'thinking' && part.thinking) items.push({ kind: 'thinking', text: part.thinking });
-      else if (part?.type === 'toolCall') items.push({ kind: 'tool_call', tool: String(part.name), summary: summarizeArgs(part.arguments) });
+      if (part?.type === 'text' && part.text) items.push({ kind: 'text', text: safeText(String(part.text)) });
+      else if (part?.type === 'thinking' && part.thinking) items.push({ kind: 'thinking', text: oneLine(String(part.thinking)) });
+      else if (part?.type === 'toolCall') items.push({ kind: 'tool_call', tool: oneLine(String(part.name)), summary: summarizeArgs(part.arguments) });
     }
-    if (message.stopReason === 'error') items.push({ kind: 'note', text: `error: ${message.errorMessage ?? 'provider request failed'}` });
+    if (message.stopReason === 'error') items.push({ kind: 'note', text: `error: ${oneLine(String(message.errorMessage ?? 'provider request failed'))}` });
     if (message.stopReason === 'aborted') items.push({ kind: 'note', text: 'aborted' });
     return items;
   }
   if (message?.role === 'toolResult') {
-    return [{ kind: 'tool_result', tool: String(message.toolName), text: resultPreview(textOf(message.content)), isError: message.isError === true }];
+    return [{ kind: 'tool_result', tool: oneLine(String(message.toolName)), text: resultPreview(textOf(message.content)), isError: message.isError === true }];
   }
   return [];
 }
@@ -101,7 +113,7 @@ export function applyEvent(live: LiveState, event: RpcEvent): boolean {
       live.streaming = '';
       return true;
     case 'tool_execution_start':
-      live.running.set(String(event.toolCallId), { tool: String(event.toolName), summary: summarizeArgs(event.args) });
+      live.running.set(String(event.toolCallId), { tool: oneLine(String(event.toolName)), summary: summarizeArgs(event.args) });
       return false;
     case 'tool_execution_end':
       live.running.delete(String(event.toolCallId));
@@ -332,14 +344,14 @@ export class WorkerChatView implements Component, Focusable {
 
   render(width: number): string[] {
     const t = this.theme;
-    const header = truncateToWidth(`${t.fg('accent', `worker ${this.target.label}`)} ${t.fg('dim', this.target.status())}`, width);
+    const header = truncateToWidth(`${t.fg('accent', `worker ${oneLine(this.target.label)}`)} ${t.fg('dim', oneLine(this.target.status()))}`, width);
     const body = renderItems(this.items, this.live, width, t);
     const view = viewport(body, this.height(), this.fromBottom);
     this.fromBottom = view.fromBottom;
     const padding = Array.from({ length: Math.max(0, this.height() - view.lines.length) }, () => '');
     const scrolled = view.fromBottom > 0 ? ` · ${view.fromBottom} lines up, End returns` : '';
     const help = truncateToWidth(t.fg('dim', `Enter sends to the worker · Esc closes · PgUp/PgDn scroll${scrolled}`), width);
-    const notice = this.notice ? truncateToWidth(t.fg('warning', this.notice), width) : '';
+    const notice = this.notice ? truncateToWidth(t.fg('warning', oneLine(this.notice)), width) : '';
     const inputLines = this.target.canSend()
       ? this.input.render(width)
       : [truncateToWidth(t.fg('dim', '(no process: read only)'), width) + (this._focused ? CURSOR_MARKER : '')];

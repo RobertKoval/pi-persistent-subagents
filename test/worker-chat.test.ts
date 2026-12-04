@@ -43,6 +43,19 @@ describe('worker conversation from session entries', () => {
     assert.deepEqual(renderItems(user, emptyLive(), 80, plain), ['', 'you › check main.c']);
   });
 
+  it('passes no terminal control sequence from tool output, answers or tool names to the screen, and keeps line breaks', () => {
+    const hostile = 'ok\x1b]52;c;ZXZpbA==\x07\x1b[2J\x9b31m\x00 done\nnext\tline';
+    const items = [
+      ...itemsFromEntry({ type: 'message', message: { role: 'toolResult', toolName: 'bash\x1b]0;title\x07', content: [{ type: 'text', text: hostile }] } }),
+      ...itemsFromEntry({ type: 'message', message: { role: 'assistant', content: [{ type: 'text', text: hostile }, { type: 'toolCall', name: 'bash', arguments: { command: hostile } }] } }),
+    ];
+    const live = emptyLive();
+    applyEvent(live, { type: 'message_update', message: { role: 'assistant', content: [{ type: 'text', text: hostile }] } });
+    const screen = renderItems(items, live, 200, plain).join('\n');
+    assert.doesNotMatch(screen, /[\x00-\x08\x0b-\x1f\x7f-\x9f]/, 'a control character reached the screen');
+    assert.match(screen, /ok\s+31m\s+done\nnext  line/, 'visible text and the line break survive');
+  });
+
   it('keeps three lines of tool output whole and cuts the fourth into a count', () => {
     const result = (text: string) => itemsFromEntry({ type: 'message', message: { role: 'toolResult', toolName: 'read', content: [{ type: 'text', text }], isError: true } })[0];
     assert.deepEqual(result('1\n2\n3'), { kind: 'tool_result', tool: 'read', text: '1\n2\n3', isError: true });
