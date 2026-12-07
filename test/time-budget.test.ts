@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import { MAX_TIME_BUDGET_MS, MIN_TIME_BUDGET_MS, WorkerPool, type PiInvocationFactory } from '../src/pool.ts';
-import { stateEvent, type SubagentsStateEvent } from '../src/state-event.ts';
+import { ERROR_CHARS, stateEvent, type SubagentsStateEvent } from '../src/state-event.ts';
 
 const fakeCli = fileURLToPath(new URL('./fakes/fake-pi-rpc.mjs', import.meta.url));
 const pools: WorkerPool[] = [];
@@ -105,6 +105,14 @@ describe('time budget of a run', () => {
     assert.notEqual(next.completionId, failed.completionId);
     assert.equal(next.error, undefined);
     assert.ok(events.some((e) => e.agents.some((a) => a.id === spawned.id && a.status === 'running')), 'the run is seen working before it ends');
+  });
+
+  it('cuts a worker error on the state event to ERROR_CHARS characters, and keeps one that fits whole', () => {
+    const errorOf = (length: number) => stateEvent('parent', [{ id: 'w', status: 'idle', outcome: 'error', completionId: 'c', error: 'e'.repeat(length) }]).agents[0]!.error;
+    assert.equal(errorOf(ERROR_CHARS - 1), 'e'.repeat(ERROR_CHARS - 1));
+    assert.equal(errorOf(ERROR_CHARS), 'e'.repeat(ERROR_CHARS));
+    assert.equal(errorOf(ERROR_CHARS + 1), 'e'.repeat(ERROR_CHARS));
+    assert.equal(stateEvent('parent', [{ id: 'w', status: 'idle' }]).agents[0]!.error, undefined);
   });
 
   it('accepts budgets from one second to one day and refuses anything outside', async () => {
