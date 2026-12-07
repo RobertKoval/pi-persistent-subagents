@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_CONFIG } from '../src/config.ts';
 import { MAX_TIME_BUDGET_MS, MIN_TIME_BUDGET_MS, WorkerPool, type PiInvocationFactory } from '../src/pool.ts';
+import { stateEvent, type SubagentsStateEvent } from '../src/state-event.ts';
 
 const fakeCli = fileURLToPath(new URL('./fakes/fake-pi-rpc.mjs', import.meta.url));
 const pools: WorkerPool[] = [];
@@ -83,6 +84,27 @@ describe('time budget of a run', () => {
     assert.equal(result.outcome, 'completed');
     assert.equal(result.lastOutput, 'ECHO:__WAIT_UI__');
     assert.equal(await aborts(), 2, 'one abort for the budget, one for the interrupt; none from the cancelled conclude limit');
+  });
+
+  it('publishes how each run ended on the state event: a new completion id per run, the outcome, and why it failed', async () => {
+    const { pool } = await makePool({ concludeTimeoutMs: 1_000, concludeDelayMs: 3_000 });
+    const events: SubagentsStateEvent[] = [];
+    pool.onStateChange(() => events.push(stateEvent('parent', pool.listAgents())));
+    const spawned = await pool.spawnAgent({ task: '__WAIT_UI__', model: 'm', timeBudgetMs: 1_000 });
+    await pool.waitForAgents({ ids: [spawned.id], until: 'all', timeoutMs: 6_000 });
+    const failed = events.at(-1)!.agents.find((a) => a.id === spawned.id)!;
+    assert.equal(failed.outcome, 'aborted');
+    assert.match(failed.error ?? '', /did not conclude within 1000 ms/);
+    assert.ok(failed.completionId);
+    assert.deepEqual(Object.keys(failed).filter((k) => (failed as Record<string, unknown>)[k] !== undefined).sort(), ['completionId', 'error', 'id', 'model', 'outcome', 'status']);
+
+    await pool.sendInput(spawned.id, '__SLOW__', 'auto');
+    await pool.waitForAgents({ ids: [spawned.id], until: 'all', timeoutMs: 5_000 });
+    const next = events.at(-1)!.agents.find((a) => a.id === spawned.id)!;
+    assert.equal(next.outcome, 'completed');
+    assert.notEqual(next.completionId, failed.completionId);
+    assert.equal(next.error, undefined);
+    assert.ok(events.some((e) => e.agents.some((a) => a.id === spawned.id && a.status === 'running')), 'the run is seen working before it ends');
   });
 
   it('accepts budgets from one second to one day and refuses anything outside', async () => {
