@@ -304,6 +304,21 @@ for (const thinking of ['low', 'high', 'off']) {
 }
 
 
+it('lists workers in pworkers newest first', async () => {
+  const h = await harness();
+  const ids: string[] = [];
+  for (const task of ['one', 'two', 'three']) {
+    ids.push((await h.call('spawn_agent', {task})).details.id);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  await h.workers();
+  const text = h.uiMessages.at(-1)!;
+  const order = ids.map(id => text.indexOf(id));
+  assert.ok(order.every(i => i >= 0));
+  assert.deepEqual([...order].sort((a, b) => b - a), order);
+});
+
+
 it('passes final parent app headers to OpenRouter children without unrelated headers', async () => {
   const h=await harness(); h.setProvider('openrouter');
   const headers:Record<string,string>={'HTTP-Referer':'https://pi.dev','Authorization':'SECRET'};

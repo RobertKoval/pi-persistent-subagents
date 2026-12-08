@@ -433,7 +433,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
     description: 'List persistent workers; in the TUI, open one to follow its conversation and write to it (/pworkers <id|name>)',
     handler: async (args, ctx) => {
       const bundle = await ensurePool(ctx);
-      const agents = bundle.pool.listAgents();
+      const agents = bundle.pool.listAgents().sort((a, b) => b.createdAt - a.createdAt);
       if (!agents.length) {
         ctx.ui.notify('No persistent workers for this Pi session.', 'info');
         return;
