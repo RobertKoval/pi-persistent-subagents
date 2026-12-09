@@ -18,7 +18,7 @@ npm run test:e2e
 npm run test:lifecycle
 ```
 
-`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, a context-budget compaction before new input, and a run over its time budget that concludes in the same session. CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
+`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, a worker's trace (a bash call paired with its failed result, errors only, one step expanded, the page within `max_chars`), close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, a context-budget compaction before new input, and a run over its time budget that concludes in the same session. CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
 
 ## Live acceptance
 
@@ -26,7 +26,7 @@ These commands use your authenticated Pi account and **consume model quota**. Th
 
 ```sh
 npm run test:live            # Same PID, account metadata, resume and recall
-npm run test:live:manager    # Terra managing Luna/Terra through all six tools
+npm run test:live:manager    # Terra managing Luna/Terra through the six lifecycle tools
 npm run test:live:wake       # Manager ends a turn, then resumes on worker completion
 npm run test:live:dedup      # Consumed result does not create another manager run
 npm run test:live:streaming  # Actual steer/follow_up/abort RPC routing

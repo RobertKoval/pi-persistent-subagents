@@ -1,6 +1,6 @@
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import extension from '../src/index.ts';
 import { decode } from '@toon-format/toon';
 import { MetricsStore } from '../src/metrics.ts';
 import { existsSync } from 'node:fs';
+import { validateToolArguments } from '@earendil-works/pi-ai';
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
@@ -46,7 +47,7 @@ async function harness(depth = 0, settings: Record<string, unknown> = {}) {
     await rm(root, { recursive: true, force: true });
   });
   const call = (name: string, params: any, onUpdate?: (value: any) => void) => tools.get(name).execute('test', params, undefined, onUpdate, ctx);
-  return { root, published, statuses, setEntries:(value:any[])=>{entries=value;}, setProvider:(provider:string)=>{ctx.model.provider=provider;}, uiMessages, workers:()=>commands.get('pworkers').handler('',ctx), command:(args:string)=>commands.get('pmetrics').handler(args,ctx), event: (event:any) => events.get(event.type)?.(event,ctx), setIdle(value: boolean) { idle=value; }, notifications, call, start: () => events.get('session_start')({},ctx), active: () => active ?? [...tools.keys()], shutdown: () => events.get('session_shutdown')({},ctx), select(account: string) { entries = [{ type: 'custom', customType: 'pi-accounts-selection', data: { version: 1, sessionId: 'parent', providers: { 'openai-codex': account } } }]; } };
+  return { root, tool: (name: string) => tools.get(name), published, statuses, setEntries:(value:any[])=>{entries=value;}, setProvider:(provider:string)=>{ctx.model.provider=provider;}, uiMessages, workers:()=>commands.get('pworkers').handler('',ctx), command:(args:string)=>commands.get('pmetrics').handler(args,ctx), event: (event:any) => events.get(event.type)?.(event,ctx), setIdle(value: boolean) { idle=value; }, notifications, call, start: () => events.get('session_start')({},ctx), active: () => active ?? [...tools.keys()], shutdown: () => events.get('session_shutdown')({},ctx), select(account: string) { entries = [{ type: 'custom', customType: 'pi-accounts-selection', data: { version: 1, sessionId: 'parent', providers: { 'openai-codex': account } } }]; } };
 }
 
 it('lists the same session path exposed by spawn after settling', async () => {
@@ -90,10 +91,45 @@ it('seeds each new worker with its parent session account selection without copy
 for (const depth of [0,1,2]) {
   it(`exposes lifecycle tools only below the depth limit (depth ${depth})`, async () => {
     const h=await harness(depth); await h.start();
-    assert.deepEqual(h.active(),depth===0 ? ['spawn_agent','send_input','wait_agent','list_agents','close_agent','resume_agent'] : []);
+    assert.deepEqual(h.active(),depth===0 ? ['spawn_agent','send_input','wait_agent','list_agents','read_agent_trace','close_agent','resume_agent'] : []);
     if(depth>0) await assert.rejects(()=>h.call('spawn_agent',{task:'no'}),/depth limit/);
   });
 }
+it('reads a worker trace page by page and expands one step, without thinking', async () => {
+  const h = await harness();
+  const w = (await h.call('spawn_agent', { task: 'hello' })).details;
+  await h.call('wait_agent', { ids: [w.id], timeout_ms: 2000 });
+  const entries = [
+    { type: 'message', id: 'u1', parentId: null, message: { role: 'user', content: 'check main.c' } },
+    { type: 'message', id: 'a1', parentId: 'u1', message: { role: 'assistant', stopReason: 'toolUse', content: [{ type: 'thinking', thinking: 'HIDDEN' }, { type: 'toolCall', id: 'c1', name: 'bash', arguments: { command: 'gcc main.c' } }] } },
+    { type: 'message', id: 'r1', parentId: 'a1', message: { role: 'toolResult', toolCallId: 'c1', toolName: 'bash', content: [{ type: 'text', text: `main.c:3: error ${'x'.repeat(2000)}` }], isError: true } },
+    { type: 'message', id: 'a2', parentId: 'r1', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'It does not compile.' }] } },
+  ];
+  await appendFile(w.sessionFile, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  const page = await h.call('read_agent_trace', { id: w.id });
+  const decoded = decode(page.content[0].text) as any;
+  assert.deepEqual(decoded.worker, { id: w.id, status: 'idle', outcome: 'completed', error: null });
+  assert.deepEqual(decoded.steps.map((s: any) => [s.id, s.kind]), [['u1', 'in'], ['a1.0', 'err'], ['a2', 'say']]);
+  assert.ok(!page.content[0].text.includes('HIDDEN'));
+  const older = decode((await h.call('read_agent_trace', { id: w.id, before: 'a2' })).content[0].text) as any;
+  assert.deepEqual(older.steps.map((s: any) => s.id), ['u1', 'a1.0']);
+  const step = await h.call('read_agent_trace', { id: w.id, step: 'a1.0', max_chars: 1000 });
+  assert.ok(step.content[0].text.length <= 1000);
+  assert.match((decode(step.content[0].text) as any).step.text, /gcc main\.c[\s\S]*main\.c:3: error/);
+  await assert.rejects(() => h.call('read_agent_trace', { id: w.id, before: 'a2', after: 'u1' }), /at most one/);
+  await assert.rejects(() => h.call('read_agent_trace', { id: 'nobody' }), /not found/);
+});
+
+for (const [maxChars, valid] of [[999, false], [1000, true], [16000, true], [16001, false]] as const) {
+  it(`Pi ${valid ? 'accepts' : 'refuses'} read_agent_trace max_chars=${maxChars} before the tool runs`, async () => {
+    const h = await harness();
+    const tool = h.tool('read_agent_trace');
+    const check = () => validateToolArguments(tool, { type: 'toolCall', id: 'c', name: 'read_agent_trace', arguments: { id: 'w', max_chars: maxChars } } as any);
+    if (valid) assert.equal(check().max_chars, maxChars);
+    else assert.throws(check, /max_chars/);
+  });
+}
+
 it('session shutdown terminates the actual worker PID', async () => {
   const h=await harness();
   const w=(await h.call('spawn_agent',{task:'hello'})).details;

@@ -14,7 +14,7 @@ Delegate a task, let the worker settle, then continue in the **same live process
 [![Pi ^1.6](https://img.shields.io/badge/Pi-%5E1.6-7c8aff)](https://github.com/earendil-works/pi)
 [![Node ≥22.19](https://img.shields.io/badge/Node-%E2%89%A522.19-8bc34a)](package.json)
 
-[Quick start](#quick-start) · [Tools](#six-tools-one-workflow) · [Configuration](docs/configuration.md) · [How it works](docs/architecture.md)
+[Quick start](#quick-start) · [Tools](#seven-tools-one-workflow) · [Configuration](docs/configuration.md) · [How it works](docs/architecture.md)
 
 </div>
 
@@ -42,7 +42,7 @@ Start Pi, then ask:
 
 > Create a persistent worker to review this module. When it finishes, ask the same worker to check the tests. Keep it available for follow-up questions.
 
-Use `/pworkers` to see your workers. In the TUI it opens a worker's conversation live, and a line you type there goes to that worker (Enter sends, Esc closes, PgUp/PgDn scroll); `/pworkers <id|name>` opens one directly. The model receives the six tools below automatically.
+Use `/pworkers` to see your workers. In the TUI it opens a worker's conversation live, and a line you type there goes to that worker (Enter sends, Esc closes, PgUp/PgDn scroll); `/pworkers <id|name>` opens one directly. The model receives the seven tools below automatically.
 
 To try a local checkout without installing globally:
 
@@ -53,7 +53,7 @@ npm ci --ignore-scripts
 pi -e .
 ```
 
-## Six tools, one workflow
+## Seven tools, one workflow
 
 | Tool | What it does |
 | --- | --- |
@@ -61,6 +61,7 @@ pi -e .
 | `send_input` | Continue an idle worker, steer a running one, queue work, or interrupt. |
 | `wait_agent` | Wait for any/all selected workers. A timeout leaves them alive. A message from the user (Enter, steering) ends the wait early with `interrupted: user_message`; the workers keep running. |
 | `list_agents` | Inspect worker states and configured roles; fetch results, diagnostics and context usage when needed. |
+| `read_agent_trace` | Read what a worker did, step by step, without its thinking: calls with clipped results, errors, aborts. Paged and capped at `max_chars`, so it cannot flood the parent's context; one step can be expanded. |
 | `close_agent` | Stop the process and retain its conversation. |
 | `resume_agent` | Start a new process on the saved conversation. |
 

@@ -2,7 +2,9 @@
 // Deterministic OpenAI-compatible chat-completions server for zero-cost Pi runs.
 // Directives in the last user message: DELAY=<ms> streams the reply slowly;
 // FAIL=<status> answers with that HTTP status; RECALL replies with the first
-// MARKER=<word> seen in the conversation. Every request is appended to MOCK_LLM_LOG.
+// MARKER=<word> seen in the conversation; TOOL=<command> asks for one bash call
+// with that command and, once its result arrives, replies TOOL DONE. Every request
+// is appended to MOCK_LLM_LOG.
 import http from 'node:http';
 import fs from 'node:fs';
 
@@ -31,10 +33,24 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ error: { message: 'mock failure ' + fail[1], type: 'invalid_request_error' } }));
       return;
     }
+    const command = /TOOL=(.+)$/m.exec(last)?.[1];
+    if (command && messages.at(-1)?.role !== 'tool') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      const send = (delta, finish = null) => res.write('data: ' + JSON.stringify({
+        id: 'mock', object: 'chat.completion.chunk', created: 0, model: request.model,
+        choices: [{ index: 0, delta, finish_reason: finish }],
+      }) + '\n\n');
+      send({ role: 'assistant', content: '' });
+      send({ tool_calls: [{ index: 0, id: 'call_mock', type: 'function', function: { name: 'bash', arguments: JSON.stringify({ command }) } }] });
+      send({}, 'tool_calls');
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     const delay = Number(/DELAY=(\d+)/.exec(last)?.[1] ?? 0);
     const summary = /summar/i.test(text(messages[0]?.content)) && /summar/i.test(last);
     const marker = /MARKER=(\w+)/.exec(all)?.[1];
     const reply = summary ? 'SUMMARY: earlier work condensed.'
+      : command ? 'TOOL DONE'
       : /RECALL/.test(last) ? 'RECALLED:' + (marker ?? 'NONE')
       : 'ECHO:' + last.replace(/\s+/g, ' ').trim().slice(0, 120);
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });

@@ -41,7 +41,8 @@ export function safeText(text: string): string {
     .join('\n');
 }
 
-function textOf(content: unknown): string {
+/** The text parts of a message's content, made safe; an image shows as [image]. */
+export function textOf(content: unknown): string {
   if (typeof content === 'string') return safeText(content);
   if (!Array.isArray(content)) return '';
   return safeText(content
@@ -50,19 +51,31 @@ function textOf(content: unknown): string {
     .join('\n'));
 }
 
-function oneLine(text: string): string {
-  const flat = safeText(text).replace(/\s+/g, ' ').trim();
-  return flat.length > SUMMARY_COLUMNS ? `${flat.slice(0, SUMMARY_COLUMNS - 1)}…` : flat;
+/**
+ * At most `columns` UTF-16 units; a longer text keeps up to `columns - 1` of them and ends with "…". The cut never
+ * splits a surrogate pair: a lone half is not valid Unicode, and providers reject a request that carries one.
+ */
+export function clip(text: string, columns: number): string {
+  if (text.length <= columns) return text;
+  if (columns <= 0) return '';
+  let end = columns - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${text.slice(0, end)}…`;
+}
+
+function oneLine(text: string, columns = SUMMARY_COLUMNS): string {
+  return clip(safeText(text).replace(/\s+/g, ' ').trim(), columns);
 }
 
 /** The argument a reader recognises a call by: the command, the path, the pattern; otherwise the arguments as JSON. */
-export function summarizeArgs(args: unknown): string {
+export function summarizeArgs(args: unknown, columns = SUMMARY_COLUMNS): string {
   if (!args || typeof args !== 'object') return '';
   const record = args as Record<string, unknown>;
   for (const key of ['command', 'path', 'file_path', 'pattern', 'url', 'query', 'id', 'message']) {
-    if (typeof record[key] === 'string' && record[key]) return oneLine(record[key] as string);
+    if (typeof record[key] === 'string' && record[key]) return oneLine(record[key] as string, columns);
   }
-  return oneLine(JSON.stringify(record));
+  return oneLine(JSON.stringify(record), columns);
 }
 
 function resultPreview(text: string): string {

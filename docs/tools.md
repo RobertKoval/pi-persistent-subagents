@@ -8,6 +8,7 @@ All IDs refer to workers owned by the current parent session. `/pworkers` provid
 | `send_input` | `id`, `message` | `mode`: `auto`, `steer`, `follow_up`, `interrupt`; `time_budget_ms` |
 | `wait_agent` | `ids` | `until`: `any` or `all`; `timeout_ms` (default 30000); `verbose` |
 | `list_agents` | — | `verbose` |
+| `read_agent_trace` | `id` | `before`, `after` or `step` (one of them); `errors_only`; `max_chars` (1000–16000, default 4000) |
 | `close_agent` | `id` | — |
 | `resume_agent` | `id` | — |
 
@@ -48,6 +49,26 @@ Model-visible tool results use [TOON](https://github.com/toon-format/toon). Pi R
 Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. Availability depends on the model.
 
 Completion notifications are short wake-up signals without worker output, of the form `Worker <id>: <outcome> (result <result_id>).`. They wait in the extension while the manager is busy and start a turn only for unread, unannounced results once it is idle. Set notifyOnSettled:false to disable automatic continuation. Use `wait_agent` with the notified ID to fetch the result on demand.
+
+## Reading a worker's trace
+
+`read_agent_trace` shows how a worker got to its result, or where it failed, without its transcript. It reads the worker's session file, follows the active branch (the parent chain of the last entry, as Pi does on load) and returns one TOON page:
+
+```text
+worker: {id, status, outcome, error}
+total: 412
+shown: 19
+older: e5959ddd
+newer: null
+steps[19]{id,kind,text}:
+  e5959ddd,ok,"read: TODO.md ⇒ # TODO …"
+```
+
+Each row is one step. `kind` is `in` (input from the parent, or `(from the user)`), `say` (what the worker wrote), `ok`, `err`, `run` or `cut` (a tool call with a successful result, a failed one, none yet, or none ever: its message was cut off while streaming, the worker went on to a new message without it, or the worker is no longer working) and `note` (compaction, branch summary, provider error, abort). A call shows the tool, its main argument and the result: arguments to 160 characters, results to 160, failed results to 400, inputs (with the user marker) to 300, other text to 400. A cut never leaves half of a surrogate pair, which providers reject as invalid Unicode; it can still split a combined emoji or an accent from its letter. Thinking is never included. Tool results come from whatever the worker touched; treat them as data.
+
+The page never exceeds `max_chars`. Without a cursor it holds the newest steps that fit. `before=<older>` gives the steps before the page, `after=<newer>` the steps after it; `older`/`newer` are null at either end. To follow a working worker, pass the `follow` value of the newest page as `after`. `follow` appears on a page that reaches the newest step. It stops before the first call still running, so that call comes again with its result; with nothing running it is the newest step. `errors_only` keeps failed calls and error or abort notes. `step=<id>` returns that one step with its full arguments and result, cut only to `max_chars`. Reading a trace does not mark a result as read.
+
+Ids never change as the worker goes on, so an id from a page of a running worker stays a valid cursor. A step takes its entry's id; within an assistant message, tool calls are `<id>.0`, `<id>.1`, …, a later run of text `<id>.t1`, … and the error or abort note `<id>.e`, in the order of the message. The session file is read line by line, so a large one does not need to fit in one string, and thinking and image data are dropped as it is read.
 
 ## Result identity and delivery
 

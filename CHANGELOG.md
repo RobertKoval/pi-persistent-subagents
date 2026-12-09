@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `read_agent_trace`: what a worker did, step by step, for its parent: inputs, what it wrote, each tool call with a clipped result, errors, aborts and compactions, never its thinking. One TOON page never exceeds `max_chars` (default 4000, 1000–16000), so reading a long or failed worker cannot flood the parent's context. Pages go back with `before`, forward with `after`; `errors_only` keeps the failures; `step` expands one step in full. Step ids stay the same while the worker goes on; a page that reaches the newest step carries `follow`, the cursor to pass as `after` to follow a working worker without missing the result of a call that was still running. On an 87 MB session (12 thousand steps) a page takes about a second.
+
 ## 0.6.0 — 2026-12-07
 
 ### Added

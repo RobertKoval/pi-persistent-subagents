@@ -61,6 +61,20 @@ describe('installed Pi runtime with a local mock model (no paid calls)', {skip: 
       assert.equal(waited.agents[0].outcome, 'error');
       assert.match(waited.agents[0].error, /400/);
 
+      await pi.probe('send_input', { id: spawned.id, message: 'TOOL=cat /nonexistent-trace-probe' });
+      waited = text(await pi.probe('wait_agent', { ids: [spawned.id], timeout_ms: 30_000 }));
+      assert.equal(waited.agents[0].output, 'TOOL DONE');
+      const trace = await pi.probe('read_agent_trace', { id: spawned.id, max_chars: 1000 });
+      const traceText = trace.content[0].text as string;
+      assert.ok(traceText.length <= 1000);
+      const rows = text(trace).steps;
+      assert.deepEqual(rows.slice(-3).map((r: any) => r.kind), ['in', 'err', 'say'], 'a call is paired with its failed result');
+      assert.match(rows.at(-2).text, /^bash: cat \/nonexistent-trace-probe ⇒ .*No such file/);
+      const errors = text(await pi.probe('read_agent_trace', { id: spawned.id, errors_only: true })).steps;
+      assert.deepEqual(errors.map((r: any) => [r.kind, r.text.replace(/^error: .*400.*$/s, 'error 400')]), [['note', 'aborted'], ['note', 'error 400'], ['err', rows.at(-2).text]], 'the interrupted run, the provider error and the failed call');
+      const expanded = text(await pi.probe('read_agent_trace', { id: spawned.id, step: rows.at(-2).id }));
+      assert.match(expanded.step.text, /"command": "cat \/nonexistent-trace-probe"/);
+
       const closed = (await pi.probe('close_agent', { id: spawned.id })).details;
       assert.equal(closed.status, 'closed');
       assert.equal(alive(spawned.pid), false);
