@@ -159,15 +159,17 @@ it('returns compact TOON acknowledgements and lists, with full results and diagn
   const spawned=await h.call('spawn_agent',{task,model:'worker-model',name:'reviewer, "one"\nsecond line'});
   const w=spawned.details;
   await h.call('wait_agent',{ids:[w.id],timeout_ms:2000});
-  const sent=await h.call('send_input',{id:w.id,message:task});
+  // __SLOW__ keeps the run going: a 15 ms run can settle before send_input takes its snapshot, which then shows idle.
+  const slowTask=`__SLOW__ ${task}`;
+  const sent=await h.call('send_input',{id:w.id,message:slowTask});
   assert.deepEqual(decode(sent.content[0].text),{id:w.id,status:'running',pid:w.pid,disposition:'started'});
   const waited=await h.call('wait_agent',{ids:[w.id],timeout_ms:2000});
-  assert.deepEqual(decode(waited.content[0].text),{timed_out:false,agents:[{id:w.id,status:'idle',outcome:'completed',result_id:waited.details.statuses[w.id].completionId,error:null,output:`ECHO:${task}`}]});
+  assert.deepEqual(decode(waited.content[0].text),{timed_out:false,agents:[{id:w.id,status:'idle',outcome:'completed',result_id:waited.details.statuses[w.id].completionId,error:null,output:`ECHO:${slowTask}`}]});
   const list=decode((await h.call('list_agents',{})).content[0].text) as any;
   assert.deepEqual(list,{agents:[{id:w.id,name:'reviewer, "one"\nsecond line',status:'idle',pid:w.pid,model:'openai-codex/worker-model',error:null}]});
   const verbose=decode((await h.call('list_agents',{verbose:true})).content[0].text) as any;
   assert.equal(verbose.agents[0].session_file,w.sessionFile);
-  assert.equal(verbose.agents[0].last_output,`ECHO:${task}`);
+  assert.equal(verbose.agents[0].last_output,`ECHO:${slowTask}`);
   const closed=decode((await h.call('close_agent',{id:w.id})).content[0].text);
   assert.deepEqual(closed,{id:w.id,status:'closed'});
   const resumed=await h.call('resume_agent',{id:w.id});

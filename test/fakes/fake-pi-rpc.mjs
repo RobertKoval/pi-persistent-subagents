@@ -159,7 +159,8 @@ async function handle(cmd) {
       response(cmd, true, { disposition: 'started' });
       // FAKE_CONCLUDE_DELAY_MS slows the reply to the pool's conclude prompt (sent after a run used up its time budget).
       const concludeDelay = cmd.message.startsWith('Your time budget') ? Number(process.env.FAKE_CONCLUDE_DELAY_MS ?? 0) : 0;
-      startTurn(cmd.message, 'ECHO', concludeDelay || (cmd.message === '__WAIT_UI__' ? 1400 : cmd.message === '__SLOW__' ? 350 : 15));
+      // A message starting with __SLOW__ keeps the run going for 350 ms, long enough for a caller's snapshot to see it running.
+      startTurn(cmd.message, 'ECHO', concludeDelay || (cmd.message === '__WAIT_UI__' ? 1400 : cmd.message.startsWith('__SLOW__') ? 350 : 15));
       break;
     case 'abort':
       if (timer) {
