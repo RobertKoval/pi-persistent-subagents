@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import extension from '../src/index.ts';
+import { DEFAULT_CONFIG } from '../src/config.ts';
 import { decode } from '@toon-format/toon';
 import { MetricsStore } from '../src/metrics.ts';
 import { existsSync } from 'node:fs';
@@ -71,6 +72,17 @@ it('publishes every worker status on the shared event bus: working while it runs
   assert.equal(states().at(-1)!.parentSessionId, 'parent');
   await h.call('close_agent', { id: w.id });
   assert.equal(statusOf(w.id), 'closed');
+});
+
+it('publishes the configured worker limit with every snapshot, the default one when nothing is configured', async () => {
+  for (const [settings, limit] of [[{}, DEFAULT_CONFIG.maxAgents], [{ maxAgents: 32 }, 32]] as const) {
+    const h = await harness(0, settings);
+    const w = (await h.call('spawn_agent', { task: 'hello' })).details;
+    await h.call('wait_agent', { ids: [w.id], timeout_ms: 2000 });
+    const snapshots = h.published.filter(p => p.channel === 'persistent-subagents:state').map(p => p.data);
+    assert.ok(snapshots.length > 1);
+    assert.deepEqual([...new Set(snapshots.map(s => s.maxAgents))], [limit]);
+  }
 });
 
 it('seeds each new worker with its parent session account selection without copying credentials', async () => {

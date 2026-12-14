@@ -24,15 +24,18 @@ export interface StateAgent {
 export interface SubagentsStateEvent {
   /** The Pi session these workers belong to. */
   parentSessionId: string;
+  /** How many workers may be alive at once: the `maxAgents` setting. Idle workers hold a slot too. */
+  maxAgents: number;
   agents: StateAgent[];
 }
 
 export const ERROR_CHARS = 500;
 
 /** Only these fields leave the extension: no task text, output or session paths. */
-export function stateEvent(parentSessionId: string, agents: ReadonlyArray<StateAgent>): SubagentsStateEvent {
+export function stateEvent(parentSessionId: string, agents: ReadonlyArray<StateAgent>, maxAgents: number): SubagentsStateEvent {
   return {
     parentSessionId,
+    maxAgents,
     agents: agents.map(({ id, name, status, model, outcome, completionId, error }) => ({
       id,
       name,

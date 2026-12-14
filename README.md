@@ -101,7 +101,7 @@ The shared SQLite database contains metrics only, without prompts, responses or 
 
 ## For other extensions
 
-After every worker status change, and once at start, the extension emits `persistent-subagents:state` on `pi.events` with a full snapshot: `{ parentSessionId, agents: [{ id, name, status, model, outcome, completionId, error }] }`. `starting` and `running` workers are working; `idle` ones are alive between turns. A run has ended when an agent shows a `completionId` not seen before; `outcome` says how (`completed`, `concluded`, `error`, `aborted`) and `error` why it failed, cut to 500 characters. Task text, output and session paths are not published. The type is in [src/state-event.ts](src/state-event.ts).
+After every worker status change, and once at start, the extension emits `persistent-subagents:state` on `pi.events` with a full snapshot: `{ parentSessionId, maxAgents, agents: [{ id, name, status, model, outcome, completionId, error }] }`. `maxAgents` is the setting of that name, the number of workers that may be alive at once. `starting` and `running` workers are working; `idle` ones are alive between turns and still hold a slot of `maxAgents`. A run has ended when an agent shows a `completionId` not seen before; `outcome` says how (`completed`, `concluded`, `error`, `aborted`) and `error` why it failed, cut to 500 characters. Task text, output and session paths are not published. The type is in [src/state-event.ts](src/state-event.ts).
 
 ## Practical boundaries
 

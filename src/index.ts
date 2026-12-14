@@ -156,7 +156,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       }, { triggerTurn: true }),
     });
     pool.onSettled(snapshot => inbox.publish(snapshot));
-    const publishState = () => pi.events.emit(STATE_EVENT, stateEvent(sessionId, pool.listAgents()));
+    const publishState = () => pi.events.emit(STATE_EVENT, stateEvent(sessionId, pool.listAgents(), loaded.config.maxAgents));
     pool.onStateChange(publishState);
     publishState();
     const costs = new WorkerCostLedger(storageRoot(agentDir), parentScope);

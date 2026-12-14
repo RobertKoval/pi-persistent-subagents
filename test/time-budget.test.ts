@@ -89,7 +89,7 @@ describe('time budget of a run', () => {
   it('publishes how each run ended on the state event: a new completion id per run, the outcome, and why it failed', async () => {
     const { pool } = await makePool({ concludeTimeoutMs: 1_000, concludeDelayMs: 3_000 });
     const events: SubagentsStateEvent[] = [];
-    pool.onStateChange(() => events.push(stateEvent('parent', pool.listAgents())));
+    pool.onStateChange(() => events.push(stateEvent('parent', pool.listAgents(), 6)));
     const spawned = await pool.spawnAgent({ task: '__WAIT_UI__', model: 'm', timeBudgetMs: 1_000 });
     await pool.waitForAgents({ ids: [spawned.id], until: 'all', timeoutMs: 6_000 });
     const failed = events.at(-1)!.agents.find((a) => a.id === spawned.id)!;
@@ -108,11 +108,11 @@ describe('time budget of a run', () => {
   });
 
   it('cuts a worker error on the state event to ERROR_CHARS characters, and keeps one that fits whole', () => {
-    const errorOf = (length: number) => stateEvent('parent', [{ id: 'w', status: 'idle', outcome: 'error', completionId: 'c', error: 'e'.repeat(length) }]).agents[0]!.error;
+    const errorOf = (length: number) => stateEvent('parent', [{ id: 'w', status: 'idle', outcome: 'error', completionId: 'c', error: 'e'.repeat(length) }], 6).agents[0]!.error;
     assert.equal(errorOf(ERROR_CHARS - 1), 'e'.repeat(ERROR_CHARS - 1));
     assert.equal(errorOf(ERROR_CHARS), 'e'.repeat(ERROR_CHARS));
     assert.equal(errorOf(ERROR_CHARS + 1), 'e'.repeat(ERROR_CHARS));
-    assert.equal(stateEvent('parent', [{ id: 'w', status: 'idle' }]).agents[0]!.error, undefined);
+    assert.equal(stateEvent('parent', [{ id: 'w', status: 'idle' }], 6).agents[0]!.error, undefined);
   });
 
   it('accepts budgets from one second to one day and refuses anything outside', async () => {

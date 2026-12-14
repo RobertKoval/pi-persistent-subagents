@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-14
+
+### Added
+
+- The `persistent-subagents:state` event carries `maxAgents`, the number of workers that may be alive at once. A listener (pisec's hunt mode tells its operator how many slots it has) no longer has to read the setting itself. Idle workers hold a slot too, so a listener can tell the parent to `close_agent` the ones it no longer needs.
 
 ### Changed
 
