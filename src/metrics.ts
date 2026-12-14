@@ -80,7 +80,11 @@ export class MetricsStore {
       start_ms REAL, end_ms REAL, status TEXT NOT NULL, data TEXT NOT NULL,
       CHECK(end_ms IS NULL OR start_ms IS NULL OR end_ms>=start_ms));
       CREATE INDEX IF NOT EXISTS metric_time ON metric_spans(end_ms,start_ms);
-      CREATE INDEX IF NOT EXISTS metric_worker ON metric_spans(worker_id);`);
+      CREATE INDEX IF NOT EXISTS metric_worker ON metric_spans(worker_id);
+      -- bindTask holds the write lock while it rewrites these two columns; without an index each of its statements scans
+      -- every span (2.7 s at 240 thousand spans), and the workers queued behind it hit the busy timeout.
+      CREATE INDEX IF NOT EXISTS metric_task ON metric_spans(task_id);
+      CREATE INDEX IF NOT EXISTS metric_parent_task ON metric_spans(json_extract(data,'$.parent_task_id'));`);
     for(const suffix of ['-wal','-shm'])chmodSync(path+suffix,0o600);
   }
   actor(i:MetricIdentity) {

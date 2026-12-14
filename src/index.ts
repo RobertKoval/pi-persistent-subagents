@@ -124,7 +124,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       return { ...resolved, cwd: spec.cwd, env: spec.env };
     };
 
-    const metrics = new MetricsAdapter(metricsPath(agentDir),ctx.cwd,sessionId,loaded.config,depth,()=>ctx.ui.notify('persistent-subagents: metrics recording failed; this session has a telemetry gap. Check database permissions and disk space.', 'warning'),inheritedMetricsIdentity(process.env.PI_PERSISTENT_METRICS_IDENTITY));
+    const metrics = new MetricsAdapter(metricsPath(agentDir),ctx.cwd,sessionId,loaded.config,depth,error=>ctx.ui.notify(`persistent-subagents: metrics recording failed (${error instanceof Error ? error.message : String(error)}); this session has a telemetry gap. Check database permissions and disk space.`, 'warning'),inheritedMetricsIdentity(process.env.PI_PERSISTENT_METRICS_IDENTITY));
     const pool = new WorkerPool({
       workerEnv: record => ({
         PI_PERSISTENT_METRICS_IDENTITY:JSON.stringify(metrics.childIdentity(record)),

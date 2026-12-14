@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1 — 2026-12-14
+
+### Fixed
+
+- "metrics recording failed; this session has a telemetry gap" under many workers. `bindTask` rewrites a finished task's id in one write transaction, and two of its statements scanned every span of the database (2.7 s at 240 thousand spans, the size of a few weeks of use). Workers recording at the same time waited behind that lock, and past the 5 s busy timeout their write failed and turned metrics off for the session. Both columns are now indexed (`metric_task`, `metric_parent_task`, created on first open of an existing database in about 2 s): the same rebinding takes 1 ms.
+
+### Changed
+
+- The warning says why recording failed (the error's message), so a cause other than the database lock can be told apart.
+
 ## 0.8.0 — 2026-12-14
 
 ### Added

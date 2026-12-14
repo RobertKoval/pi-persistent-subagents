@@ -1,6 +1,6 @@
 import {it} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {MetricsAdapter} from '../src/metrics-adapter.ts';
@@ -36,4 +36,17 @@ it('preserves an in-flight call when a settings save leaves effective tracking u
     worker.event({type:'message_end',message});worker.event({type:'agent_settled'});adapter.close();
     const s=new MetricsStore(path);try{const calls=s.report({from:0,to:Date.now()+1000}).calls;assert.equal(calls.length,1);assert.equal(calls[0].status,'stop');assert.equal(calls[0].usage.output,42);}finally{s.close();}
   }finally{adapter.close();rmSync(root,{recursive:true,force:true});}
+});
+
+it('says why recording failed, once, and stops recording for the session',()=>{
+  const root=mkdtempSync(join(tmpdir(),'pi-metrics-fail-'));
+  try {
+    const blocker=join(root,'not-a-directory');writeFileSync(blocker,'');
+    const warnings:unknown[]=[];
+    const adapter=new MetricsAdapter(join(blocker,'m.sqlite'),root,'parent',{...DEFAULT_CONFIG,metricsMain:true},0,error=>warnings.push(error));
+    const event={type:'message_end',message:{role:'assistant',timestamp:1,provider:'p',model:'m',stopReason:'stop',usage:{output:1}}};
+    adapter.mainEvent(event);adapter.mainEvent(event);
+    assert.equal(warnings.length,1,'one warning, not one per event');
+    assert.ok(warnings[0] instanceof Error&&warnings[0].message.includes('not-a-directory'),`the cause reaches the warning: ${String(warnings[0])}`);
+  } finally {rmSync(root,{recursive:true,force:true});}
 });

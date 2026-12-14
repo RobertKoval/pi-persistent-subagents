@@ -10,11 +10,11 @@ export class MetricsAdapter {
   private failed=false;
   private parentTask:string|null=null;
   readonly main:MetricIdentity;
-  constructor(privatePath:string, cwd:string, sessionId:string, config:PersistentSubagentConfig, depth:number, warn:()=>void, inherited?:MetricIdentity) {
+  constructor(privatePath:string, cwd:string, sessionId:string, config:PersistentSubagentConfig, depth:number, warn:(error:unknown)=>void, inherited?:MetricIdentity) {
     this.path=privatePath;this.config=config;this.depth=depth;this.warn=warn;
     this.main=inherited?{...inherited,session_id:metricId('session',sessionId)}:metricsIdentity(cwd,sessionId);
   }
-  private path:string;private config:PersistentSubagentConfig;private depth:number;private warn:()=>void;
+  private path:string;private config:PersistentSubagentConfig;private depth:number;private warn:(error:unknown)=>void;
   private database(){return this.store??=new MetricsStore(this.path);}
   private enabled(role:'main'|'worker'){return role==='main'?this.depth===0&&this.config.metricsMain:this.config.metricsWorkers;}
   private observe(identity:MetricIdentity,event:any,model?:{provider?:string;model?:string;api?:string}){
@@ -29,7 +29,7 @@ export class MetricsAdapter {
         this.recorders.set(identity.worker_id,recorder);
       }
       recorder.event(event);
-    } catch { this.failed=true;this.warn(); }
+    } catch (error) { this.failed=true;this.warn(error); }
   }
   mainEvent(event:any,model?:{provider?:string;model?:string;api?:string}){
     if(event.type==='agent_start')this.parentTask??=randomUUID();
@@ -53,7 +53,7 @@ export class MetricsAdapter {
     // Close at toggle time; re-enabling starts a new observation, never backfills an unknown interval.
     for(const [id,recorder] of this.recorders)if((id===this.main.worker_id)===(role==='main')){recorder.close();this.recorders.delete(id);}
   }
-  private closeRecorder(id:string){const r=this.recorders.get(id);if(r){try{r.close();}catch{this.warn();}this.recorders.delete(id);}}
+  private closeRecorder(id:string){const r=this.recorders.get(id);if(r){try{r.close();}catch(error){this.warn(error);}this.recorders.delete(id);}}
   close(){for(const id of this.recorders.keys())this.closeRecorder(id);this.store?.close();this.store=null;}
 }
 

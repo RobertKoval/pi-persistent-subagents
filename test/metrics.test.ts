@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { MetricsStore, MetricsRecorder, metricsIdentity, concurrency } from '../src/metrics.ts';
 
 const roots: string[] = [];
@@ -126,4 +127,28 @@ it('two separate processes safely share SQLite and cannot double count the same 
   const run=()=>new Promise<void>((resolve,reject)=>{const p=spawn(process.execPath,['--experimental-strip-types','--input-type=module','-e',code,f.path]);let err='';p.stderr.on('data',b=>err+=b);p.on('error',reject);p.on('exit',c=>c===0?resolve():reject(new Error(err)));});
   await Promise.all([run(),run()]); const s=new MetricsStore(f.path);
   assert.equal(s.report({from:0,to:Date.now()+1000}).calls.length,30); s.close();
+});
+
+it('rebinds a task in a database of a hundred thousand spans without holding the write lock for a scan',()=>{
+  // bindTask runs in one write transaction; every worker that records waits behind it for at most the busy timeout
+  const dir=mkdtempSync(join(tmpdir(),'pi-metrics-bind-')),path=join(dir,'m.sqlite');
+  const store=new MetricsStore(path);
+  try {
+    const raw=new DatabaseSync(path);
+    raw.exec('BEGIN');
+    const insert=raw.prepare('INSERT INTO metric_spans VALUES(?,?,?,?,?,?,?,?)');
+    const padding='x'.repeat(700);
+    for(let i=0;i<120_000;i++)insert.run(`s${i}`,'w',`task-${i%500}`,'tool',i,i+1,'ok',JSON.stringify({parent_task_id:`task-${(i+1)%500}`,padding}));
+    raw.exec('COMMIT');raw.close();
+    const began=performance.now();
+    store.bindTask('task-7','bound');
+    const took=performance.now()-began;
+    assert.ok(took<100,`bindTask took ${Math.round(took)} ms`);
+    const check=new DatabaseSync(path);
+    assert.equal((check.prepare("SELECT count(*) n FROM metric_spans WHERE task_id='bound'").get() as {n:number}).n,240,'every span of the task moves to the new id');
+    assert.equal((check.prepare("SELECT count(*) n FROM metric_spans WHERE task_id='task-7'").get() as {n:number}).n,0);
+    assert.equal((check.prepare("SELECT count(*) n FROM metric_spans WHERE json_extract(data,'$.parent_task_id')='bound'").get() as {n:number}).n,240,'and so does every parent reference');
+    assert.equal((check.prepare("SELECT count(*) n FROM metric_spans WHERE json_extract(data,'$.parent_task_id')='task-7'").get() as {n:number}).n,0);
+    check.close();
+  } finally {store.close();rmSync(dir,{recursive:true,force:true});}
 });
