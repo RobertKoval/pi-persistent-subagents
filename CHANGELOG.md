@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Developed and tested against Pi 1.10.0 (was 1.8.0). Typecheck, the 248 unit tests and the 8 end-to-end tests against the installed Pi with a mock model pass unchanged. The supported range is unchanged: Pi 1.6 or later in 1.x.
+
 ## 0.7.0 — 2026-12-09
 
 ### Added
