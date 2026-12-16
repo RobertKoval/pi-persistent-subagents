@@ -11,7 +11,7 @@ Delegate a task, let the worker settle, then continue in the **same live process
 
 [![CI](https://github.com/RobertKoval/pi-persistent-subagents/actions/workflows/ci.yml/badge.svg)](https://github.com/RobertKoval/pi-persistent-subagents/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-22c7a9)](LICENSE)
-[![Pi ^1.6](https://img.shields.io/badge/Pi-%5E1.6-7c8aff)](https://github.com/earendil-works/pi)
+[![Pi ^1.10](https://img.shields.io/badge/Pi-%5E1.10-7c8aff)](https://github.com/earendil-works/pi)
 [![Node ≥22.19](https://img.shields.io/badge/Node-%E2%89%A522.19-8bc34a)](package.json)
 
 [Quick start](#quick-start) · [Tools](#seven-tools-one-workflow) · [Configuration](docs/configuration.md) · [How it works](docs/architecture.md)
@@ -32,7 +32,7 @@ Persistent processes preserve cache *eligibility*. They do not guarantee cache h
 
 ## Quick start
 
-Requires **Pi 1.6+** and **Node.js 22.19+**. Authenticate your provider in Pi first. Upgrading from 0.3.x? See the [changelog](CHANGELOG.md).
+Requires **Pi 1.10+** and **Node.js 22.19+**. Authenticate your provider in Pi first. Upgrading from 0.3.x? See the [changelog](CHANGELOG.md).
 
 ```sh
 pi install git:https://github.com/RobertKoval/pi-persistent-subagents
@@ -57,7 +57,7 @@ pi -e .
 
 | Tool | What it does |
 | --- | --- |
-| `spawn_agent` | Start a persistent worker with a task, optional role/model, reuse hint and context budget. |
+| `spawn_agent` | Start a persistent worker with a task, optional role/model, reuse hint and context budget. A role can be an agent file whose body joins the worker's system prompt. |
 | `send_input` | Continue an idle worker, steer a running one, queue work, or interrupt. |
 | `wait_agent` | Wait for any/all selected workers. A timeout leaves them alive. A message from the user (Enter, steering) ends the wait early with `interrupted: user_message`; the workers keep running. |
 | `list_agents` | Inspect worker states and configured roles; fetch results, diagnostics and context usage when needed. |
@@ -88,6 +88,8 @@ Save this as `.pi/persistent-subagents.json` in your project. Use model IDs avai
   }
 }
 ```
+
+A role that needs its own instructions, tools or skills is a Markdown file in `.pi/agents/`, the format of Pi's subagent example: frontmatter for the role fields, the body for the system prompt. It is read at each spawn, so an agent written during the session can be used at once. [Agent files →](docs/configuration.md#agent-files)
 
 Roles inherit the parent's provider unless overridden. With [pi-accounts](https://github.com/narumiruna/pi-extensions/tree/main/packages/pi-accounts) 0.51, new workers also inherit its session-local named selection without copying credentials. Existing and resumed workers keep their original selection.
 

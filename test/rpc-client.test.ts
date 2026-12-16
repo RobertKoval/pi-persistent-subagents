@@ -87,7 +87,7 @@ describe('PersistentPiRpcClient', () => {
     `], shutdownGraceMs: 100 });
     clients.push(client);
     await client.start();
-    await assert.rejects(() => client.prompt('hello'), /no valid disposition.*Pi >= 1\.6/);
+    await assert.rejects(() => client.prompt('hello'), /no valid disposition.*Pi >= 1\.10/);
   });
 
   it('closes stdin before signalling so Pi can run its orderly shutdown', async () => {

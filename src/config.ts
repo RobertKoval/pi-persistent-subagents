@@ -178,23 +178,34 @@ function validatePartialConfig(raw: unknown, source: ConfigSource): PartialConfi
       for (const key of Object.keys(value)) {
         if (!ROLE_KEYS.has(key as keyof RoleConfig)) throw new Error(`unknown field "roles.${name}.${key}"`);
       }
-      const role: RoleConfig = workerPolicy(value, `roles.${name}.`);
-      if ('provider' in value) role.provider = nonEmptyString(value.provider, `roles.${name}.provider`);
-      if ('description' in value) role.description = nonEmptyString(value.description, `roles.${name}.description`);
-      if ('extensions' in value) role.extensions = extensionList(value.extensions, `roles.${name}.extensions`, source);
-      if ('model' in value) role.model = nonEmptyString(value.model, `roles.${name}.model`);
-      if ('thinking' in value) {
-        const level = nonEmptyString(value.thinking, `roles.${name}.thinking`);
-        if (!THINKING_LEVELS.includes(level as ThinkingLevelName)) throw new Error(`invalid thinking level "${level}" for role "${name}"`);
-        role.thinking = level as ThinkingLevelName;
-      }
-      roles[name] = role;
+      roles[name] = parseRole(value, `roles.${name}.`, source);
     }
     result.roles = roles;
   }
 
   return result;
 }
+
+/**
+ * The role fields of `raw` (unknown keys are the caller's business), validated as in the config file. `extensions`
+ * is refused for any source but the global config.
+ */
+export function parseRole(raw: Record<string, unknown>, prefix: string, source: ConfigSource | 'agent file'): RoleConfig {
+  const role: RoleConfig = workerPolicy(raw, prefix);
+  if ('provider' in raw) role.provider = nonEmptyString(raw.provider, `${prefix}provider`);
+  if ('description' in raw) role.description = nonEmptyString(raw.description, `${prefix}description`);
+  if ('extensions' in raw) role.extensions = extensionList(raw.extensions, `${prefix}extensions`, source);
+  if ('model' in raw) role.model = nonEmptyString(raw.model, `${prefix}model`);
+  if ('thinking' in raw) {
+    const level = nonEmptyString(raw.thinking, `${prefix}thinking`);
+    if (!THINKING_LEVELS.includes(level as ThinkingLevelName)) throw new Error(`invalid thinking level "${level}" for ${prefix}thinking`);
+    role.thinking = level as ThinkingLevelName;
+  }
+  return role;
+}
+
+/** Field names a role may set, as the config file spells them. */
+export const ROLE_FIELDS: ReadonlySet<string> = ROLE_KEYS;
 
 function mergeConfig(base: PersistentSubagentConfig, patch: PartialConfig): PersistentSubagentConfig {
   const mergedRoles: Record<string, RoleConfig> = { ...base.roles };
@@ -214,7 +225,7 @@ function workerPolicy(raw: Record<string, unknown>, prefix: string): WorkerPolic
   return policy;
 }
 
-function extensionList(value: unknown, name: string, source: ConfigSource): string[] {
+function extensionList(value: unknown, name: string, source: ConfigSource | 'agent file'): string[] {
   // A project file is repository content; letting it name code for workers to load would bypass Pi's project trust.
   if (source !== 'global') throw new Error(`${name} may only be set in the global config, because workers load and run those extensions`);
   if (!Array.isArray(value)) throw new Error(`${name} must be an array of extension paths`);

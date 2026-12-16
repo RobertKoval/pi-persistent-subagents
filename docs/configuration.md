@@ -30,7 +30,7 @@ Project settings override global settings, but only in a project Pi trusts (`ctx
 | `inheritParentProvider` | `true` | Use the parent's provider unless overridden. |
 | `inheritParentModel` | `false` | Use an explicit/role model; absent one, pair the provider with Pi's default model (see [Selection](#selection)). Set true to inherit the parent model. |
 | `inheritParentThinking` | `true` | Inherit the parent's thinking level unless overridden. |
-| `roles` | `{}` | Named profiles: `provider`, `model`, `thinking`, `description`, `extensions` (global config only), `contextBudgetTokens`, `reuse`, `cacheRetention`. |
+| `roles` | `{}` | Named profiles: `provider`, `model`, `thinking`, `description`, `extensions` (global config only), `contextBudgetTokens`, `reuse`, `cacheRetention`. Roles with a system prompt, tools and skills are [agent files](#agent-files). |
 
 ## Selection
 
@@ -44,7 +44,7 @@ Use exact models from `pi --list-models`. The example in the README assumes thos
 
 ## Roles
 
-Roles are listed by `list_agents` (name, description, model), so the model can see which roles exist before it calls `spawn_agent`. An unknown role fails with the list of configured roles. Give each role a `description` that says when to use it:
+Roles are listed by `list_agents` (name, description, model, source), so the model can see which roles exist before it calls `spawn_agent`. A role comes from the config or from an [agent file](#agent-files), or both. An unknown role fails with the list of known roles. Give each role a `description` that says when to use it:
 
 ```json
 {
@@ -57,13 +57,48 @@ Roles are listed by `list_agents` (name, description, model), so the model can s
 
 Precedence for the worker policy fields is: `spawn_agent` argument, then role, then project config, then global config.
 
+## Agent files
+
+A role can also be a Markdown file: the format of Pi's subagent example and of Claude Code subagents. The frontmatter holds the role fields; the body joins the worker's system prompt (`--append-system-prompt`).
+
+```markdown
+---
+description: Reviews a PCB layout before fabrication; does not edit files
+model: gpt-6.2-astra
+thinking: high
+tools: read, grep, find, ls
+skills: [pcb-review]
+---
+You review boards. Report each issue with its location and the rule it breaks.
+```
+
+| Field | Meaning |
+|---|---|
+| `description` | Required: when to use this agent. |
+| `name` | Role name; defaults to the file name without `.md`. |
+| `tools` | Pi tool names or `*` patterns, as a list or one comma-separated string, passed to Pi's `--tools`: the worker gets only these (MCP tools stay unless an entry starts with `mcp__`). `[]` starts it without any tools (`--no-tools`). Absent: Pi's defaults. |
+| `skills` | The worker loads exactly these skills and no discovered ones (`--no-skills` plus `--skill` for each). A bare name is a folder in the `skills` folder next to the `agents` folder (`.pi/skills/<name>`, `~/.pi/agent/skills/<name>`); a name with a `/` or a leading `.` is a path relative to the file. Every skill must resolve, links followed, inside the folder that holds the `agents` folder. Absent: Pi's usual skills. |
+| `provider`, `model`, `thinking`, `contextBudgetTokens`, `reuse`, `cacheRetention` | As in a config role. |
+
+Files are read from these folders, later ones replacing earlier ones of the same name:
+
+1. `~/.pi/agent/agents/*.md` (`$PI_CODING_AGENT_DIR/agents`).
+2. `.pi/agents/*.md` in the working directory, only in a project Pi trusts, as for the project config; otherwise they are ignored with a warning.
+3. Each absolute folder in `PI_PERSISTENT_SUBAGENTS_AGENTS_DIR` (separated by `:`, or `;` on Windows), for a launcher that keeps its agents elsewhere.
+
+A config role of the same name overrides the fields it sets, for example to pin a model on one machine; the prompt, tools and skills still come from the file.
+
+The folders are read at every `spawn_agent`, `list_agents` and `resume_agent`, so an agent written or edited during a session is used without reloading Pi. A worker keeps the prompt it was started with. `list_agents` marks it `stale` once its file no longer has the bytes it started from (`verbose` shows the file, revision and whether it is missing). `close_agent` then `resume_agent` restarts it in the same session with the file as it is now; a worker whose file is gone does not resume. Provider and model stay those it was started with.
+
+An agent file cannot set `extensions`: a file is content, and naming code for workers to load would bypass Pi's trust. A file that sets them, has no description, does not parse, or names a skill outside its folder is ignored with a warning, and spawning its role says why. Fields the plugin does not use, such as Claude Code's `color`, are ignored with a warning.
+
 ## Context budget
 
 `contextBudgetTokens` (config or role) or `context_budget_tokens` (`spawn_agent`) is a soft budget below the model's native window, for example 250k on a 1M model. Before new input reaches an **idle** worker, the pool reads Pi's `get_session_stats.contextUsage`; when the current context exceeds the budget, it runs Pi's `compact` on that worker first, then delivers the input. This is the same boundary at which Pi itself checks compaction before a new prompt. The `send_input` result reports `budget_compaction` with tokens before and after, or the reason compaction failed; the input is delivered either way.
 
 Limits, by design:
 
-- A running worker is never compacted: Pi's `compact` aborts the active run. Within one long run, only Pi's native threshold (window minus `compaction.reserveTokens`) applies. Pi 1.6 has no worker-scoped compaction setting, so mid-run enforcement needs Pi support.
+- A running worker is never compacted: Pi's `compact` aborts the active run. Within one long run, only Pi's native threshold (window minus `compaction.reserveTokens`) applies. Pi 1.10 has no worker-scoped compaction setting (its overrides are per model, `compaction.modelOverrides`), so mid-run enforcement needs Pi support.
 - A budget at or above the native window changes nothing; Pi's own policy is already stricter.
 - Unknown context usage (right after a compaction) skips the check.
 - An idle worker that never gets new input is never compacted, so a finished one-shot worker costs nothing extra.

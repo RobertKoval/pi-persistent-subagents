@@ -9,7 +9,7 @@ npm run typecheck
 npm run diagnose
 ```
 
-The default suite spawns deterministic fake RPC processes that follow Pi 1.6's protocol (dispositions, aborted settles, queued input within one run). It covers PID reuse, routing, shutdown, crash recovery, session continuity, account selection, framing and errors without contacting a model.
+The default suite spawns deterministic fake RPC processes that follow Pi 1.10's protocol (dispositions, aborted settles, queued input within one run). It covers PID reuse, routing, shutdown, crash recovery, session continuity, account selection, framing and errors without contacting a model.
 
 ## Installed Pi, no paid model calls
 
@@ -18,7 +18,7 @@ npm run test:e2e
 npm run test:lifecycle
 ```
 
-`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, a worker's trace (a bash call paired with its failed result, errors only, one step expanded, the page within `max_chars`), close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, a context-budget compaction before new input, and a run over its time budget that concludes in the same session. CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
+`test:e2e` runs the installed Pi (the pinned dev dependency) in RPC mode with an isolated `PI_CODING_AGENT_DIR` whose only provider is `test/fakes/mock-openai-server.mjs`, a local OpenAI-compatible server with fixed prices. It verifies extension registration and `/pworkers`, then the real worker lifecycle: same PID across turns, a queued steer, an interrupt without a phantom result, a provider error outcome, a worker's trace (a bash call paired with its failed result, errors only, one step expanded, the page within `max_chars`), close and resume on the same transcript, no process left after parent shutdown, session cost equal to Pi's `get_session_stats`, the footer total, a context-budget compaction before new input, a run over its time budget that concludes in the same session, and a worker started from an agent file (the model receives its body in the system prompt, only its skills and only its tools). CI runs it on every push. `test:lifecycle` tests startup cleanup under SIGTERM, SIGHUP and SIGKILL. Lifecycle scripts currently use POSIX process inspection and are intended for macOS/Linux.
 
 ## Live acceptance
 

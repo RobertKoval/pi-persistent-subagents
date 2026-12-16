@@ -4,7 +4,7 @@
 // FAIL=<status> answers with that HTTP status; RECALL replies with the first
 // MARKER=<word> seen in the conversation; TOOL=<command> asks for one bash call
 // with that command and, once its result arrives, replies TOOL DONE. Every request
-// is appended to MOCK_LLM_LOG.
+// is appended to MOCK_LLM_LOG, with the tool names it declares and its system prompt.
 import http from 'node:http';
 import fs from 'node:fs';
 
@@ -26,7 +26,9 @@ const server = http.createServer((req, res) => {
     const users = messages.filter(m => m.role === 'user').map(m => text(m.content));
     const last = users.at(-1) ?? '';
     const all = messages.map(m => text(m.content)).join('\n');
-    if (log) fs.appendFileSync(log, JSON.stringify({ at: Date.now(), model: request.model, last: last.slice(0, 200), messages: messages.length }) + '\n');
+    const system = messages.filter(m => m.role === 'system' || m.role === 'developer').map(m => text(m.content)).join('\n');
+    const tools = (request.tools ?? []).map(t => t.function?.name ?? t.name);
+    if (log) fs.appendFileSync(log, JSON.stringify({ at: Date.now(), model: request.model, last: last.slice(0, 200), messages: messages.length, tools, system }) + '\n');
     const fail = /FAIL=(\d{3})/.exec(last);
     if (fail) {
       res.writeHead(Number(fail[1]), { 'content-type': 'application/json' });

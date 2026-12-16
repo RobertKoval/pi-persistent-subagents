@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { WorkerRegistry } from './registry.ts';
 
 /**
- * Pi's own session total, as AgentSession.getSessionStats().cost computes it in Pi 1.6: every entry of the
+ * Pi's own session total, as AgentSession.getSessionStats().cost computes it in Pi 1.10: every entry of the
  * session file, not only the active branch, counting assistant and tool-result usage, compaction and branch
  * summaries, and standalone usage entries such as cache-warming refreshes. The e2e suite checks this against
  * Pi's get_session_stats so that drift in Pi fails a test instead of the footer.

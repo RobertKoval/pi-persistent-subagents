@@ -36,7 +36,7 @@ Model-visible tool results use [TOON](https://github.com/toon-format/toon). Pi R
 
 - `send_input` acknowledges with `id`, `status`, `pid`, `disposition`, `budget_compaction` when the [context budget](configuration.md#context-budget) compacted the worker first, and an error if present. It does not repeat output, paths or usage.
 - `spawn_agent` also reports the selected provider/model; `resume_agent` adds cache continuity.
-- `list_agents` returns a compact table of ID, name/role, state, PID, model and error, and the configured `roles` (name, description, model). It does not fetch worker output.
+- `list_agents` returns a compact table of ID, name/role, state, PID, model and error, `stale` for a worker whose [agent file](configuration.md#agent-files) changed since it started, the `roles` (name, description, model, source: `config`, `global`, `project`, `env`, or a file source with `+config`), and `warnings` about agent files it could not use. It does not fetch worker output. `verbose` adds `agent_file` (path, revision, stale, missing) for workers started from one.
 - `wait_agent` returns timeout state and each selected worker's ID, state, `outcome`, result_id, error and full latest output.
 - `verbose: true` on list/wait adds the full metadata, session path, usage, reuse/cache policy and latest output; on `list_agents` it also adds live `context` usage against the budget.
 

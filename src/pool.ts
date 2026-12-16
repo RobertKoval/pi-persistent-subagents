@@ -1,7 +1,8 @@
-import { access, mkdir } from 'node:fs/promises';
+import { access, mkdir, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { MAX_CONTEXT_BUDGET_TOKENS, MIN_CONTEXT_BUDGET_TOKENS, type CacheRetention, type PersistentSubagentConfig, type ReusePolicy } from './config.ts';
+import type { AgentCatalog, AgentDefinition } from './agents.ts';
+import { MAX_CONTEXT_BUDGET_TOKENS, MIN_CONTEXT_BUDGET_TOKENS, type CacheRetention, type PersistentSubagentConfig, type ReusePolicy, type RoleConfig } from './config.ts';
 import { PersistentPiRpcClient, type ContextUsage, type PromptDisposition, type RpcEvent } from './rpc-client.ts';
 import { WorkerRegistry, type WorkerOutcome, type WorkerRecord, type WorkerStatus, type WorkerUsage } from './registry.ts';
 import { resolveWorkerSelection, type ParentSelection, type WorkerSelectionInput } from './selection.ts';
@@ -15,6 +16,12 @@ export interface PiLaunchSpec {
   model?: string;
   thinking?: string;
   extensions: string[];
+  /** File whose contents Pi appends to the worker's system prompt: the body of its agent definition. */
+  appendSystemPrompt?: string;
+  /** When set, the worker loads exactly these skills and no discovered ones. */
+  skills?: string[];
+  /** When set, Pi's tool allowlist; empty means no tools. */
+  tools?: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
 }
@@ -47,6 +54,8 @@ export interface WorkerPoolOptions {
   env: NodeJS.ProcessEnv;
   invocationFactory: PiInvocationFactory;
   workerEnv?: (record: WorkerRecord) => NodeJS.ProcessEnv;
+  /** Agent definition files, read at every spawn and resume so an edit applies without reloading Pi. */
+  agents?: () => Promise<AgentCatalog>;
   observeWorker?: (record: WorkerRecord, sessionId?: string, api?: string) => { event(event: RpcEvent): void; close(): void };
 }
 
@@ -135,6 +144,7 @@ export class WorkerPool {
   private readonly invocationFactory: PiInvocationFactory;
   private readonly workerEnv: WorkerPoolOptions['workerEnv'];
   private readonly observeWorker: WorkerPoolOptions['observeWorker'];
+  private readonly loadAgents: () => Promise<AgentCatalog>;
   private readonly active = new Map<string, ManagedWorker>();
   private readonly updateListeners = new Set<WorkerListener>();
   private readonly settledListeners = new Set<WorkerListener>();
@@ -157,6 +167,7 @@ export class WorkerPool {
     this.currentDepth = options.currentDepth;
     this.env = options.env;
     this.invocationFactory = options.invocationFactory;
+    this.loadAgents = options.agents ?? (async () => ({ agents: new Map(), warnings: [], invalid: new Map() }));
   }
 
   async initialize(): Promise<void> {
@@ -239,11 +250,9 @@ export class WorkerPool {
     if (!task) throw new Error('Agent task must be non-empty');
     assertTimeBudget(input.timeBudgetMs);
 
-    const role = input.role ? this.config.roles[input.role] : undefined;
-    if (input.role && !role) {
-      const known = Object.keys(this.config.roles);
-      throw new Error(`Unknown persistent subagent role "${input.role}". ${known.length ? `Configured roles: ${known.join(', ')}.` : 'No roles are configured; omit role or add roles to persistent-subagents config.'}`);
-    }
+    const resolved = input.role ? await this.resolveRole(input.role) : undefined;
+    const role = resolved?.role;
+    const definition = resolved?.definition;
     const selection = resolveWorkerSelection(input, this.parent, this.config, role);
     const contextBudgetTokens = input.contextBudgetTokens ?? role?.contextBudgetTokens ?? this.config.contextBudgetTokens;
     if (contextBudgetTokens !== undefined && (!Number.isSafeInteger(contextBudgetTokens) || contextBudgetTokens < MIN_CONTEXT_BUDGET_TOKENS || contextBudgetTokens > MAX_CONTEXT_BUDGET_TOKENS)) {
@@ -277,9 +286,10 @@ export class WorkerPool {
       ...(reuse ? { reuse } : {}),
       ...(cacheRetention ? { cacheRetention } : {}),
       ...(extensions.length ? { extensions } : {}),
+      ...(definition ? { agentFile: definition.file, agentSha: definition.sha } : {}),
     };
 
-    const worker = await this.launch(record);
+    const worker = await this.launch(record, definition);
     try {
       worker.record.status = 'running';
       worker.record.updatedAt = Date.now();
@@ -504,13 +514,20 @@ export class WorkerPool {
       throw new Error(`Agent ${id} session file is missing: ${record.sessionFile}`);
     }
 
+    // A worker started from an agent file resumes with the file as it is now: an edited prompt applies here.
+    let definition: AgentDefinition | undefined;
+    if (record.agentFile) {
+      definition = (await this.loadAgents()).agents.get(record.role!);
+      if (!definition) throw new Error(`Agent ${id} was started from the agent definition "${record.role}" (${record.agentFile}), which no longer exists; restore it to resume this worker`);
+    }
     const resumedRecord: WorkerRecord = {
       ...record,
       status: 'starting',
       cacheContinuity: 'cold_process',
       updatedAt: Date.now(),
+      ...(definition ? { agentFile: definition.file, agentSha: definition.sha } : {}),
     };
-    const worker = await this.launch(resumedRecord);
+    const worker = await this.launch(resumedRecord, definition);
     worker.record.status = 'idle';
     worker.record.updatedAt = Date.now();
     await this.registry.upsert(worker.record);
@@ -544,15 +561,38 @@ export class WorkerPool {
     return result;
   }
 
-  private async launch(record: WorkerRecord): Promise<ManagedWorker> {
+  /** A config role, an agent definition, or both (the config role then overrides the fields it sets). */
+  private async resolveRole(name: string): Promise<{ role: RoleConfig; definition?: AgentDefinition }> {
+    const configured = this.config.roles[name];
+    const catalog = await this.loadAgents();
+    const definition = catalog.agents.get(name);
+    if (!configured && !definition) {
+      const invalid = catalog.invalid.get(name);
+      if (invalid) throw new Error(`The agent definition for role "${name}" is invalid: ${invalid}`);
+      const known = [...new Set([...Object.keys(this.config.roles), ...catalog.agents.keys()])].sort();
+      throw new Error(`Unknown persistent subagent role "${name}". ${known.length ? `Configured roles: ${known.join(', ')}.` : 'No roles are configured; omit role, add roles to persistent-subagents config, or add an agent file in .pi/agents.'}`);
+    }
+    return { role: { ...definition?.role, ...configured }, ...(definition ? { definition } : {}) };
+  }
+
+  private async launch(record: WorkerRecord, definition?: AgentDefinition): Promise<ManagedWorker> {
     if (this.shuttingDown) throw new Error('Worker pool is shutting down');
     const env = workerProcessEnv(this.env, record, this.currentDepth + 1, this.workerEnv?.(record));
+    // The prompt Pi appends sits next to the worker's session: it is what this process was started with.
+    let appendSystemPrompt: string | undefined;
+    if (definition?.prompt) {
+      appendSystemPrompt = join(this.sessionDir, `${record.id}.agent.md`);
+      await writeFile(appendSystemPrompt, definition.prompt, { encoding: 'utf8', mode: 0o600 });
+    }
     const invocation = this.invocationFactory({
       sessionFile: record.sessionFile,
       provider: record.provider,
       model: record.model,
       thinking: record.thinking,
       extensions: record.extensions ?? [],
+      ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
+      ...(definition?.skills ? { skills: definition.skills } : {}),
+      ...(definition?.tools ? { tools: definition.tools } : {}),
       cwd: record.cwd,
       env,
     });

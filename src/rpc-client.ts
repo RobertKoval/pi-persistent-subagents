@@ -213,7 +213,7 @@ export class PersistentPiRpcClient {
     const response = await this.request({ type: 'prompt', message, ...(streamingBehavior ? { streamingBehavior } : {}) });
     const disposition = (response.data as { disposition?: unknown } | undefined)?.disposition;
     if (!DISPOSITIONS.includes(disposition as PromptDisposition)) {
-      throw new Error(`Pi RPC prompt response has no valid disposition (got ${JSON.stringify(disposition)}); Pi >= 1.6 is required`);
+      throw new Error(`Pi RPC prompt response has no valid disposition (got ${JSON.stringify(disposition)}); Pi >= 1.10 is required`);
     }
     return disposition as PromptDisposition;
   }

@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { AGENTS_DIR_ENV, currentSha, loadAgentCatalog, type AgentCatalog } from './agents.ts';
 import { CACHE_RETENTIONS, MAX_CONTEXT_BUDGET_TOKENS, MIN_CONTEXT_BUDGET_TOKENS, REUSE_POLICIES, loadConfig, type PersistentSubagentConfig } from './config.ts';
 import { buildPiRpcArgs, resolvePiInvocation } from './pi-invocation.ts';
 import {
@@ -60,6 +61,8 @@ interface PoolBundle {
   sessionId: string;
   pool: WorkerPool;
   config: PersistentSubagentConfig;
+  /** Agent definition files as they are now. */
+  agents: () => Promise<AgentCatalog>;
   depth: number;
   inbox: CompletionInbox;
   metrics: MetricsAdapter;
@@ -117,6 +120,9 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
     const loaded = await loadConfig(ctx.cwd, agentDir, { projectTrusted: ctx.isProjectTrusted() });
     for (const warning of loaded.warnings) ctx.ui.notify(`persistent-subagents: ${warning}`, 'warning');
 
+    const agents = () => loadAgentCatalog({ agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted(), envValue: process.env[AGENTS_DIR_ENV] });
+    for (const warning of (await agents()).warnings) ctx.ui.notify(`persistent-subagents: ${warning}`, 'warning');
+
     const depth = parseDepth(process.env[WORKER_ENV.depth]);
     const invocationFactory: PiInvocationFactory = (spec) => {
       seedAccountSelection(spec.sessionFile, spec.cwd, ctx.sessionManager);
@@ -136,6 +142,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
       }),
       observeWorker: (record, workerSession, api) => metrics.worker(record,workerSession,api),
       config: loaded.config,
+      agents,
       storageRoot: storageRoot(agentDir),
       parentSessionId: sessionId,
       parent: currentParent(ctx),
@@ -160,7 +167,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
     pool.onStateChange(publishState);
     publishState();
     const costs = new WorkerCostLedger(storageRoot(agentDir), parentScope);
-    const bundle: PoolBundle = { sessionId, pool, config: loaded.config, depth, inbox, metrics, costs };
+    const bundle: PoolBundle = { sessionId, pool, config: loaded.config, agents, depth, inbox, metrics, costs };
     if (depth === 0 && ctx.hasUI) pool.onUpdate(() => scheduleCostStatus(bundle, ctx));
     return bundle;
   };
@@ -235,7 +242,7 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
     parameters: Type.Object({
       task: Type.String({ minLength: 1, description: 'Initial task/instruction.' }),
       name: Type.Optional(Type.String({ minLength: 1, description: 'Human-readable stable worker name.' })),
-      role: Type.Optional(Type.String({ minLength: 1, description: 'Configured role profile; list_agents shows the configured roles.' })),
+      role: Type.Optional(Type.String({ minLength: 1, description: 'Role: a configured profile or an agent definition file (.pi/agents/<name>.md), whose body joins the worker\'s system prompt; list_agents shows the roles.' })),
       provider: Type.Optional(Type.String({ minLength: 1, description: 'Provider override. Usually omit to inherit current account/provider.' })),
       model: Type.Optional(Type.String({ minLength: 1, description: 'Model ID or provider/model override.' })),
       thinking: Type.Optional(THINKING_SCHEMA),
@@ -355,26 +362,35 @@ export default function persistentSubagentsExtension(pi: ExtensionAPI) {
   pi.registerTool({
     name: 'list_agents',
     label: 'List persistent agents',
-    description: 'List worker IDs, names, states, PIDs, models and errors, plus the configured spawn_agent roles, in compact TOON. Use wait_agent for selected results; verbose adds full diagnostics, live context usage and latest output.',
+    description: 'List worker IDs, names, states, PIDs, models and errors, plus the spawn_agent roles (configured and agent definition files), in compact TOON. A worker marked stale runs an older revision of its agent file than the file now holds; resume_agent after close_agent applies the current one. Use wait_agent for selected results; verbose adds full diagnostics, live context usage and latest output.',
     promptSnippet: 'Inspect persistent worker state and available roles before spawning redundant workers.',
     parameters: Type.Object({verbose: Type.Optional(Type.Boolean({description: 'Include full metadata, usage, context usage and latest output.'}))}),
     execute: async (_toolCallId, params, _signal, _onUpdate, ctx) => {
       const bundle = await ensurePool(ctx);
       const agents = bundle.pool.listAgents();
-      const roles = Object.entries(bundle.config.roles).map(([name, role]) => ({
-        name, description: role.description ?? null, model: [role.provider, role.model].filter(Boolean).join('/') || null,
-      }));
+      const catalog = await bundle.agents();
+      const roleNames = [...new Set([...Object.keys(bundle.config.roles), ...catalog.agents.keys()])].sort();
+      const roles = roleNames.map((name) => {
+        const definition = catalog.agents.get(name);
+        const role = { ...definition?.role, ...bundle.config.roles[name] };
+        return {
+          name, description: role.description ?? null, model: [role.provider, role.model].filter(Boolean).join('/') || null,
+          source: definition && bundle.config.roles[name] ? `${definition.source}+config` : definition?.source ?? 'config',
+        };
+      });
+      const revisions = await Promise.all(agents.map(a => a.agentFile ? revisionView(a) : undefined));
+      const extra = { ...(roles.length ? { roles } : {}), ...(catalog.warnings.length ? { warnings: catalog.warnings } : {}) };
       if (!params.verbose) {
         return toolResult(encode({
-          agents: agents.map(s => ({id:s.id,name:s.name ?? s.role ?? null,status:s.status,pid:s.pid ?? null,model:modelLabel(s),error:s.error ?? null})),
-          ...(roles.length ? { roles } : {}),
+          agents: agents.map((s, i) => ({id:s.id,name:s.name ?? s.role ?? null,status:s.status,pid:s.pid ?? null,model:modelLabel(s),error:s.error ?? null,...(revisions[i]?.stale ? {stale:true} : {})})),
+          ...extra,
         }), agents);
       }
       bundle.inbox.consume(agents, false);
       const contexts = await Promise.all(agents.map(a => bundle.pool.contextUsage(a.id).catch(() => undefined)));
       return toolResult(encode({
-        agents: simplifySnapshots(agents).map((a, i) => ({ ...a, context: contextView(contexts[i], agents[i].contextBudgetTokens) })),
-        ...(roles.length ? { roles } : {}),
+        agents: simplifySnapshots(agents).map((a, i) => ({ ...a, context: contextView(contexts[i], agents[i].contextBudgetTokens), ...(revisions[i] ? { agent_file: revisions[i] } : {}) })),
+        ...extra,
       }), agents);
     },
   });
@@ -578,6 +594,17 @@ function ackFields(snapshot: WorkerSnapshot, operation: 'spawn' | 'input' | 'clo
 
 function acknowledgement(snapshot: WorkerSnapshot, operation: 'spawn' | 'input' | 'close' | 'resume'): string {
   return encode(ackFields(snapshot, operation));
+}
+
+/** The agent file a worker started from, the revision it runs, and whether the file has changed since. */
+async function revisionView(snapshot: WorkerSnapshot): Promise<{ path: string; revision: string; stale: boolean; missing?: true }> {
+  const now = await currentSha(snapshot.agentFile!);
+  return {
+    path: snapshot.agentFile!,
+    revision: (snapshot.agentSha ?? '').slice(0, 12),
+    stale: now !== snapshot.agentSha,
+    ...(now === undefined ? { missing: true as const } : {}),
+  };
 }
 
 function simplifySnapshots(snapshots: WorkerSnapshot[]) {

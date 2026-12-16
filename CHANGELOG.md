@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0 — unreleased
+
+### Added
+
+- Agent files: a role can be a Markdown file in `~/.pi/agent/agents`, a trusted project's `.pi/agents`, or a folder named in `PI_PERSISTENT_SUBAGENTS_AGENTS_DIR`, in the format of Pi's subagent example. The body joins the worker's system prompt; `tools` is its tool allowlist; `skills` are the only skills it loads, confined to the folder that holds the `agents` folder. Files are read at each spawn, list and resume, so an agent written during a session can be spawned without reloading Pi. Each worker records the file and revision it started from: `list_agents` marks it `stale` when the file changes, and `resume_agent` restarts it with the current file. Agent files cannot set `extensions`. [Agent files](docs/configuration.md#agent-files)
+- `list_agents` reports where each role comes from (`source`) and warnings about agent files it could not use.
+
+### Changed
+
+- Requires Pi 1.10 or later in 1.x (was 1.6), the current release this plugin is developed and tested against.
+
 ## 0.8.1 — 2026-12-14
 
 ### Fixed

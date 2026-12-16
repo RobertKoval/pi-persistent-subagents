@@ -7,6 +7,12 @@ export interface PiRpcArgSpec {
   model?: string;
   thinking?: string;
   extensions?: readonly string[];
+  /** A file whose contents Pi appends to the system prompt. */
+  appendSystemPrompt?: string;
+  /** When set, exactly these skills load (discovered and configured skills are off). */
+  skills?: readonly string[];
+  /** When set, the tool allowlist; an empty list means no tools. */
+  tools?: readonly string[];
 }
 
 export interface InvocationRuntime {
@@ -21,6 +27,15 @@ export function buildPiRpcArgs(spec: PiRpcArgSpec): string[] {
   if (spec.model) args.push('--model', spec.model);
   if (spec.thinking) args.push('--thinking', spec.thinking);
   for (const extension of spec.extensions ?? []) args.push('-e', extension);
+  if (spec.appendSystemPrompt) args.push('--append-system-prompt', spec.appendSystemPrompt);
+  if (spec.skills) {
+    args.push('--no-skills');
+    for (const skill of spec.skills) args.push('--skill', skill);
+  }
+  if (spec.tools) {
+    if (spec.tools.length) args.push('--tools', spec.tools.join(','));
+    else args.push('--no-tools');
+  }
   return args;
 }
 

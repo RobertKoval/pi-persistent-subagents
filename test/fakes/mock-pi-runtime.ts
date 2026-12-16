@@ -67,7 +67,7 @@ export async function startMockPi(options: { contextWindow?: number; project?: R
     await rm(work, { recursive: true, force: true });
     await rm(agentDir, { recursive: true, force: true });
   };
-  return { parent, events, probe, sessionStats, llmRequests, close, work };
+  return { parent, events, probe, sessionStats, llmRequests, close, work, agentDir };
 }
 
 export function alive(pid: number): boolean {

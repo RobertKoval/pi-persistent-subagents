@@ -79,6 +79,16 @@ function complete(message, prefix = 'ECHO') {
   let text;
   if (message === '__APP_ATTRIBUTION__') {
     text = process.env.PI_PERSISTENT_OPENROUTER_ATTRIBUTION ?? '{}';
+  } else if (message === '__LAUNCH__') {
+    // What this process was started with, as an agent definition shapes it.
+    const promptFile = getArg('--append-system-prompt');
+    text = JSON.stringify({
+      model,
+      appendedPrompt: promptFile ? fs.readFileSync(promptFile, 'utf8') : null,
+      noSkills: args.includes('--no-skills'),
+      skills: args.flatMap((a, i) => a === '--skill' ? [args[i + 1]] : []),
+      tools: args.includes('--no-tools') ? [] : getArg('--tools')?.split(',') ?? null,
+    });
   } else if (message === '__REMEMBER__') {
     text = history.at(-1)?.response ?? 'NOTHING';
   } else {

@@ -1,8 +1,8 @@
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, readFile, rm, mkdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, realpath, rm, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import extension from '../src/index.ts';
 import { DEFAULT_CONFIG } from '../src/config.ts';
@@ -14,7 +14,7 @@ import { validateToolArguments } from '@earendil-works/pi-ai';
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const f of cleanups.splice(0).reverse()) await f(); });
 
-async function harness(depth = 0, settings: Record<string, unknown> = {}) {
+async function harness(depth = 0, settings: Record<string, unknown> = {}, options: { trusted?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'pi-adapter-'));
   await mkdir(join(root,'persistent-subagents'),{recursive:true});
   await writeFile(join(root,'persistent-subagents','config.json'),JSON.stringify(settings));
@@ -34,7 +34,7 @@ async function harness(depth = 0, settings: Record<string, unknown> = {}) {
   let active: string[] | undefined;
   let idle = true;
   const statuses = new Map<string, string | undefined>();
-  const ctx: any = { isProjectTrusted: () => true, isIdle: () => idle, hasPendingMessages: () => false, cwd: root, model: { provider: 'openai-codex', id: 'fake' }, thinkingLevel: 'low', hasUI: true,
+  const ctx: any = { isProjectTrusted: () => options.trusted ?? true, isIdle: () => idle, hasPendingMessages: () => false, cwd: root, model: { provider: 'openai-codex', id: 'fake' }, thinkingLevel: 'low', hasUI: true,
     sessionManager: { getSessionId: () => 'parent', getEntries: () => entries }, ui: { notify(message: string) { uiMessages.push(message); }, setStatus(key: string, text: string | undefined) { statuses.set(key, text); } } };
   extension({ registerTool: (t: any) => tools.set(t.name, t), registerCommand(name:string, command:any) { commands.set(name,command); },
     on: (name: string, fn: any) => events.set(name, fn), sendMessage(message: any, options: any) { notifications.push({message,options}); },
@@ -399,8 +399,8 @@ it('lists configured roles with their descriptions so the model can choose one',
   const h = await harness(0, { roles: { advisor: { model: 'strong', description: 'Second opinion on a plan' }, explorer: { provider: 'p', model: 'cheap' } } });
   const listed = decode((await h.call('list_agents', {})).content[0].text) as any;
   assert.deepEqual(listed.roles, [
-    { name: 'advisor', description: 'Second opinion on a plan', model: 'strong' },
-    { name: 'explorer', description: null, model: 'p/cheap' },
+    { name: 'advisor', description: 'Second opinion on a plan', model: 'strong', source: 'config' },
+    { name: 'explorer', description: null, model: 'p/cheap', source: 'config' },
   ]);
   const plain = decode((await (await harness()).call('list_agents', {})).content[0].text) as any;
   assert.equal(plain.roles, undefined);
@@ -477,4 +477,138 @@ it('a follow-up message does not end a wait', async () => {
   const body = decode((await waiting).content[0].text) as any;
   assert.equal(body.interrupted, undefined);
   assert.equal(body.agents[0].status, 'idle');
+});
+
+// Agent definition files: what a worker is started with, read from the files as they are at spawn and resume.
+async function writeAgent(dir: string, name: string, text: string) {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, `${name}.md`), text);
+}
+async function launchOf(h: Awaited<ReturnType<typeof harness>>, id: string) {
+  const settled = await h.call('wait_agent', { ids: [id], timeout_ms: 2000 });
+  return JSON.parse(settled.details.statuses[id].lastOutput);
+}
+async function launched(h: Awaited<ReturnType<typeof harness>>, params: Record<string, unknown> = {}) {
+  const w = (await h.call('spawn_agent', { task: '__LAUNCH__', ...params })).details;
+  return { id: w.id as string, launch: await launchOf(h, w.id) };
+}
+const listing = async (h: Awaited<ReturnType<typeof harness>>, verbose = false) => decode((await h.call('list_agents', { verbose })).content[0].text) as any;
+
+it('starts a worker from an agent file written mid-session: body in the system prompt, exactly its skills, its tools', async () => {
+  const h = await harness();
+  assert.equal((await listing(h)).roles, undefined);
+  await mkdir(join(h.root, 'skills', 'pcb-review'), { recursive: true });
+  await writeFile(join(h.root, 'skills', 'pcb-review', 'SKILL.md'), '---\nname: pcb-review\ndescription: Review a board\n---\nCheck clearances.\n');
+  await writeAgent(join(h.root, 'agents'), 'reviewer', '---\ndescription: Reviews boards before fabrication\nmodel: strong\ntools: read, bash\nskills: [pcb-review]\n---\nYou review boards.\n');
+
+  assert.deepEqual((await listing(h)).roles, [{ name: 'reviewer', description: 'Reviews boards before fabrication', model: 'strong', source: 'global' }]);
+  const { launch } = await launched(h, { role: 'reviewer' });
+  assert.deepEqual(launch, {
+    model: 'strong', appendedPrompt: 'You review boards.', noSkills: true,
+    skills: [await realpath(join(h.root, 'skills', 'pcb-review'))], tools: ['read', 'bash'],
+  });
+  // Without a definition nothing changes how Pi starts.
+  const plain = (await launched(h)).launch;
+  assert.deepEqual({ ...plain, model: undefined }, { model: undefined, appendedPrompt: null, noSkills: false, skills: [], tools: null });
+});
+
+it('starts a worker without tools for an empty tools list, and with Pi defaults when tools is absent', async () => {
+  const h = await harness();
+  await writeAgent(join(h.root, 'agents'), 'thinker', '---\ndescription: Thinks only\ntools: []\n---\n');
+  await writeAgent(join(h.root, 'agents'), 'doer', '---\ndescription: Does things\n---\n');
+  const thinker = (await launched(h, { role: 'thinker' })).launch;
+  assert.deepEqual([thinker.tools, thinker.appendedPrompt, thinker.noSkills], [[], null, false]);
+  assert.equal((await launched(h, { role: 'doer' })).launch.tools, null);
+});
+
+it('marks a worker stale only once its agent file changes, and resume starts it from the file as it is now', async () => {
+  const h = await harness();
+  const file = join(h.root, 'agents', 'writer.md');
+  const v1 = '---\ndescription: Writes\n---\nv1';
+  await writeAgent(join(h.root, 'agents'), 'writer', v1);
+  const { id } = await launched(h, { role: 'writer' });
+  const view = async () => (await listing(h)).agents.find((a: any) => a.id === id);
+  assert.equal((await view()).stale, undefined);
+  const detail = (await listing(h, true)).agents.find((a: any) => a.id === id).agent_file;
+  assert.deepEqual({ ...detail, revision: detail.revision.length }, { path: file, revision: 12, stale: false });
+
+  await writeFile(file, v1); // rewritten, same bytes
+  assert.equal((await view()).stale, undefined);
+  await writeFile(file, v1 + '!'); // one byte more
+  assert.equal((await view()).stale, true);
+
+  await h.call('close_agent', { id });
+  await h.call('resume_agent', { id });
+  await h.call('send_input', { id, message: '__LAUNCH__' });
+  assert.equal((await launchOf(h, id)).appendedPrompt, 'v1!');
+  assert.equal((await view()).stale, undefined);
+});
+
+it('refuses to resume a worker whose agent file is gone and shows it as missing', async () => {
+  const h = await harness();
+  await writeAgent(join(h.root, 'agents'), 'temp', '---\ndescription: Temporary\n---\nhi');
+  const { id } = await launched(h, { role: 'temp' });
+  await h.call('close_agent', { id });
+  await rm(join(h.root, 'agents', 'temp.md'));
+  const detail = (await listing(h, true)).agents.find((a: any) => a.id === id).agent_file;
+  assert.deepEqual([detail.stale, detail.missing], [true, true]);
+  await assert.rejects(h.call('resume_agent', { id }), /no longer exists; restore it to resume/);
+});
+
+it('uses project agent files only in a trusted project, where they replace global ones of the same name', async () => {
+  for (const trusted of [false, true]) {
+    const h = await harness(0, {}, { trusted });
+    await writeAgent(join(h.root, 'agents'), 'scout', '---\ndescription: global scout\n---\nglobal');
+    await writeAgent(join(h.root, '.pi', 'agents'), 'scout', '---\ndescription: project scout\n---\nproject');
+    const listed = await listing(h);
+    assert.deepEqual(listed.roles, [{ name: 'scout', description: trusted ? 'project scout' : 'global scout', model: null, source: trusted ? 'project' : 'global' }]);
+    assert.equal(listed.warnings?.some((w: string) => /does not trust this project/.test(w)) ?? false, !trusted);
+    assert.equal((await launched(h, { role: 'scout' })).launch.appendedPrompt, trusted ? 'project' : 'global');
+  }
+});
+
+it('rejects an agent file that would load extensions or a skill outside its folder, and says why on spawn', async () => {
+  const h = await harness();
+  const agents = join(h.root, 'agents');
+  const sibling = `${h.root}-sibling`; // shares the folder name as a prefix
+  await mkdir(join(sibling, 'skill'), { recursive: true });
+  cleanups.push(() => rm(sibling, { recursive: true, force: true }));
+  await mkdir(join(h.root, 'skills', 'ok'), { recursive: true });
+  await symlink(join(sibling, 'skill'), join(h.root, 'skills', 'link'));
+  await writeAgent(agents, 'loader', '---\ndescription: d\nextensions: [/abs/ext.ts]\n---\n');
+  await writeAgent(agents, 'prefix', `---\ndescription: d\nskills: [../../${basename(sibling)}/skill]\n---\n`);
+  await writeAgent(agents, 'linked', '---\ndescription: d\nskills: [link]\n---\n');
+  await writeAgent(agents, 'inside', '---\ndescription: d\nskills: [../skills/ok]\n---\n');
+
+  const listed = await listing(h);
+  assert.deepEqual(listed.roles.map((r: any) => r.name), ['inside']);
+  await assert.rejects(h.call('spawn_agent', { task: 'x', role: 'loader' }), /definition for role "loader" is invalid: .*extensions may only be set in the global config/);
+  for (const role of ['prefix', 'linked']) {
+    await assert.rejects(h.call('spawn_agent', { task: 'x', role }), new RegExp(`definition for role "${role}" is invalid: .*resolves outside`));
+  }
+  assert.deepEqual((await launched(h, { role: 'inside' })).launch.skills, [await realpath(join(h.root, 'skills', 'ok'))]);
+});
+
+it('reads agent directories a launcher names in the environment after the global ones, and ignores relative entries', async () => {
+  const key = 'PI_PERSISTENT_SUBAGENTS_AGENTS_DIR', old = process.env[key];
+  const h = await harness();
+  const extra = await mkdtemp(join(tmpdir(), 'pi-agents-env-'));
+  cleanups.push(() => rm(extra, { recursive: true, force: true }));
+  process.env[key] = ['relative/agents', join(extra, 'agents')].join(delimiter);
+  try {
+    await writeAgent(join(h.root, 'agents'), 'lead', '---\ndescription: global lead\n---\n');
+    await writeAgent(join(extra, 'agents'), 'lead', '---\ndescription: launcher lead\n---\nfrom launcher');
+    const listed = await listing(h);
+    assert.deepEqual(listed.roles, [{ name: 'lead', description: 'launcher lead', model: null, source: 'env' }]);
+    assert.ok(listed.warnings.some((w: string) => /"relative\/agents" is ignored: it must be an absolute path/.test(w)));
+    assert.equal((await launched(h, { role: 'lead' })).launch.appendedPrompt, 'from launcher');
+  } finally { if (old === undefined) delete process.env[key]; else process.env[key] = old; }
+});
+
+it('lets a configured role of the same name override the fields an agent file sets, keeping its prompt', async () => {
+  const h = await harness(0, { roles: { reviewer: { model: 'pinned' } } });
+  await writeAgent(join(h.root, 'agents'), 'reviewer', '---\ndescription: Reviews\nmodel: strong\n---\nReview.');
+  assert.deepEqual((await listing(h)).roles, [{ name: 'reviewer', description: 'Reviews', model: 'pinned', source: 'global+config' }]);
+  const { launch } = await launched(h, { role: 'reviewer' });
+  assert.deepEqual([launch.model, launch.appendedPrompt], ['pinned', 'Review.']);
 });

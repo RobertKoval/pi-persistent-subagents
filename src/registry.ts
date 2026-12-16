@@ -45,6 +45,10 @@ export interface WorkerRecord {
   cacheRetention?: CacheRetention;
   /** Extensions the worker was launched with; resume relaunches with the same set. */
   extensions?: string[];
+  /** The agent definition file the worker was started from; resume reads it again. */
+  agentFile?: string;
+  /** sha256 of that file when the current process started: the revision it runs. */
+  agentSha?: string;
 }
 
 interface RegistryFile {
@@ -182,6 +186,8 @@ function sanitizeRecord(raw: WorkerRecord): WorkerRecord {
     ...(raw.reuse !== undefined ? { reuse: member(raw.reuse, REUSE_POLICIES, 'reuse') } : {}),
     ...(raw.cacheRetention !== undefined ? { cacheRetention: member(raw.cacheRetention, CACHE_RETENTIONS, 'cacheRetention') } : {}),
     ...(raw.extensions !== undefined ? { extensions: stringArray(raw.extensions, 'extensions') } : {}),
+    ...(optionalString(raw.agentFile) ? { agentFile: optionalString(raw.agentFile) } : {}),
+    ...(optionalString(raw.agentSha) ? { agentSha: optionalString(raw.agentSha) } : {}),
   };
 }
 

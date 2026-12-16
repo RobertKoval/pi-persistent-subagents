@@ -58,7 +58,7 @@ Usage is accumulated from actual assistant message events: `input`, `output`, `c
 
 ## Compatibility
 
-The supported line is Pi `^1.6.0` (tested: 1.6.0). Offline process tests, declaration checks, and an installed-Pi suite that drives real Pi RPC against a local mock model cover the extension boundary without paid calls. Live provider tests are opt-in. See [testing](testing.md) for reproducible commands and scope.
+The supported line is Pi `^1.10.0` (tested: 1.10.0). Offline process tests, declaration checks, and an installed-Pi suite that drives real Pi RPC against a local mock model cover the extension boundary without paid calls. Live provider tests are opt-in. See [testing](testing.md) for reproducible commands and scope.
 
 What Pi provides natively since 0.85, and what this extension does with it:
 

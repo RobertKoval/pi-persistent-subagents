@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decode } from '@toon-format/toon';
 import { PersistentPiRpcClient } from '../src/rpc-client.ts';
@@ -130,6 +132,26 @@ describe('installed Pi runtime with a local mock model (no paid calls)', {skip: 
       } finally { await pi.close(); }
     });
   }
+
+  it('starts a worker from an agent file: the model sees its body in the system prompt, only its skills and only its tools', async () => {
+    const pi = await startMockPi();
+    try {
+      for (const name of ['probe-skill', 'other-skill']) {
+        await mkdir(join(pi.agentDir, 'skills', name), { recursive: true });
+        await writeFile(join(pi.agentDir, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: The ${name} for this test\n---\nBody.\n`);
+      }
+      await mkdir(join(pi.agentDir, 'agents'), { recursive: true });
+      await writeFile(join(pi.agentDir, 'agents', 'marked.md'), '---\ndescription: Answers with the marker\ntools: read\nskills: [probe-skill]\n---\nMARKER=fromagentfile\n');
+      const w = (await pi.probe('spawn_agent', { task: 'RECALL', role: 'marked' })).details;
+      const settled = await pi.probe('wait_agent', { ids: [w.id], timeout_ms: 30_000 });
+      assert.equal(settled.details.statuses[w.id].lastOutput, 'RECALLED:fromagentfile');
+      const request = (await pi.llmRequests()).find((r: any) => r.last === 'RECALL');
+      assert.deepEqual(request.tools, ['read']);
+      assert.match(request.system, /MARKER=fromagentfile/);
+      assert.match(request.system, /probe-skill/);
+      assert.doesNotMatch(request.system, /other-skill/, 'a worker with skills in its definition must not load discovered skills');
+    } finally { await pi.close(); }
+  });
 
   it('compacts an idle worker above its context budget before delivering new input', async () => {
     const pi = await startMockPi();
